@@ -1,1108 +1,1178 @@
 #!/usr/bin/env bash
-# Updates this Docker Compose install to the stable version, with a way back:
+# Updates a Zyn AI server that runs under Docker Compose, or as a rootless Podman service, and can take it back. A
+# server cannot replace its own container, so this runs on the host, beside the Compose file:
 #
-#   ./update.sh                  the stable version (the newest release until a first version is made stable)
-#   ./update.sh --version X.Y.Z  one released version
-#   ./update.sh --check          say what would change, and change nothing
-#   ./update.sh --rollback       put back the version and the data from before the last update (asks first; --yes)
-#   ./update.sh --allow-older    go ahead when the version asked for is older than, or no newer than, the one running
-#   ./update.sh --dir PATH       the install's folder, when it is not this one (the installer's: /opt/zigbot or /opt/openmausbot)
+#   ./update.sh                        to the stable version
+#   ./update.sh --version X.Y.Z        to that version
+#   ./update.sh --check                say what a run would do; change nothing
+#   ./update.sh --rollback             back to the version and data from before the last update (asks first; --yes)
+#   ./update.sh --allow-older          also to an older version, with the data copied first
+#   ./update.sh --replace-local-build  also over an image that was built on this server
+#   ./update.sh --dir PATH             an install somewhere else
 #
-# It runs on the server itself, beside docker-compose.yml, because a server cannot replace its own container. The steps
-# are the ones the Zig Bot connector runs for a connected server (connector/src/home.ts `update`): download the new
-# image by digest, stop the server and check that it stopped, copy its data into a new Docker volume and check the copy
-# file by file, start the new image, and wait until it answers and can still start bots. When it does not, the old image
-# and the copy are put back. The copy from the update before is removed only once the new copy has been checked.
-#
-# Each step is written to .update/journal before it starts. A closed terminal does not stop an update: it carries on,
-# and says how it ended in .update/update.log. An update this run interrupts (Ctrl-C) is undone at once. One an earlier
-# run left unfinished (a reboot, a kill) is kept when its new version is healthy; otherwise the next run asks before it
-# puts the old data back, and says what that loses.
-#
-# Exit codes, the same ones the connector's update runner reads (connector/host/zigbot-update-runner.sh):
-#   0    done, or nothing to do
-#   1    the update failed, and the old version and its data are back
-#   2    the old version or its data could not be brought back: see what it said; ./update.sh --rollback tries again
-#   3    another update is running here
-#   4    nothing was changed: refused, could not download, the folder cannot be written, or a question was not answered
-#   5    nothing was changed: the version asked for is older than the one running, or either version cannot be told
-#   6    nothing was changed: not enough free disk for a copy of the data (only on a run update-runner.sh started;
-#        anyone else gets 4)
-#   130  interrupted (Ctrl-C) before the new version started: nothing was changed, and the server was started again
+# The data is copied into a new volume and checked file by file before the new version starts, and put back with the
+# old version when the new one does not work.
 set -uo pipefail
-# SECURITY: the files this writes beside the Compose file (compose.yaml, Caddyfile) are what root starts; their modes never
-# come from the caller's umask. .env and the journal keep their own, tighter ones.
-umask 022
-# An SSH session that drops sends SIGHUP, and a `| tee` that dies with it would send SIGPIPE: neither may stop an
-# update half-way. Output to a terminal that has gone is lost; .update/update.log keeps it.
-trap '' HUP PIPE
 
-REPO="ghcr.io/ayyappan9115/zigbot"
-PINNED="^ghcr\.io/ayyappan9115/zigbot@sha256:[0-9a-f]{64}$"
-STABLE_URL=${ZIGBOT_STABLE_URL:-${OMB_STABLE_URL:-https://raw.githubusercontent.com/Ayyappan9115/zigbot-releases/main/channels/stable.json}}
-NEWEST_URL=${ZIGBOT_NEWEST_URL:-${OMB_NEWEST_URL:-https://api.github.com/repos/Ayyappan9115/zigbot-releases/releases/latest}}
-# The server's service in the Compose file: zigbot, or omb in a file from before (found below unless named here).
-SERVICE=${ZIGBOT_UPDATE_SERVICE:-${OMB_UPDATE_SERVICE:-}}
-# A healthy server answers within seconds of starting; two minutes leaves room for a slow first start after an update,
-# and is how long the server is down before a version that never answers is rolled back. ZIGBOT_UPDATE_WAIT_S for more.
-WAIT_S=${ZIGBOT_UPDATE_WAIT_S:-${OMB_UPDATE_WAIT_S:-120}}
-ENGINE_WAIT_S=${ZIGBOT_UPDATE_ENGINE_WAIT_S:-${OMB_UPDATE_ENGINE_WAIT_S:-120}}
-POLL_S=${ZIGBOT_UPDATE_POLL_S:-${OMB_UPDATE_POLL_S:-5}}
-# Set by update-runner.sh: an update the server asked for (the app's Update server button). Whatever runs as the server's
-# user can ask, so such a run trusts nothing the server says, writes nothing through a link in the install's folder,
-# labels its copy of the data as the runner's, and keeps the runner's two newest copies and every copy a person's run made.
-BY_RUNNER=${ZIGBOT_UPDATE_BY_RUNNER:-${OMB_UPDATE_BY_RUNNER:-}}
-RUNNER_COPY="com.mausbot.by=runner"
-# The runner's own folder: a person's run here lets the button try again a version it gave up on (update-runner.sh).
-# /var/lib/openmausbot-update until the runner's --install moves it.
-RUNNER_STATE=${ZIGBOT_UPDATE_STATE_DIR:-${OMB_UPDATE_STATE_DIR:-}}
-RUNNER_STATES=${RUNNER_STATE:-/var/lib/zigbot-update /var/lib/openmausbot-update}
-KEEP_TAG="zigbot-before-update:local"
-# The tag update.sh copies up to 0.1.203 kept the previous image under; a rollback they made may have pinned it in .env.
-LEGACY_KEEP_TAG="openmausbot-before-update:local"
-# The volumes holding copies of the data carry these labels, as every copy made so far does; the connector reads them too.
-BACKUP_ROLE="com.mausbot.role=update-backup"
+REPOSITORY=ghcr.io/ayyappan9115/zyn-ai
+KEEP_TAG=zynai-before-update:local
+JOURNAL_KEYS="phase target target_id version previous previous_id previous_version data backup engine caddy running started project"
 
-# The install: --dir, else the folder this script is in when that holds a Compose file, else where the installer
-# (deploy/install.sh) puts one.
-DIR=${ZIGBOT_INSTALL_DIR:-${OMB_INSTALL_DIR:-}}
-want_dir=no
-for arg in "$@"; do
-  if [ "$want_dir" = yes ]; then DIR=$arg; want_dir=no; elif [ "$arg" = --dir ]; then want_dir=yes; fi
-done
-if [ -z "$DIR" ]; then
-  DIR=$(cd "$(dirname "$0")" && pwd)
-  if [ ! -f "$DIR/docker-compose.yml" ] && [ ! -f "$DIR/compose.yaml" ] && [ ! -f "$DIR/podman.unit" ]; then
-    for installed in /opt/zigbot /opt/openmausbot; do
-      if [ -f "$installed/compose.yaml" ]; then DIR=$installed; break; fi
-    done
+# ZYNAI_<name>, else the second argument.
+setting() {
+  local name=ZYNAI_$1
+  printf '%s' "${!name:-${2-}}"
+}
+
+seconds_setting() {
+  local value
+  value=$(setting "$1" "$2")
+  [[ $value =~ ^[0-9]+$ ]] || value=$2
+  printf '%s' "$value"
+}
+
+# ---- output ----------------------------------------------------------------------------------------------------------
+
+# Set once this run holds the lock; only then is anything written under .update.
+locked=''
+
+log_file() {
+  if [ -n "$locked" ] && [ -d .update ] && [ ! -L .update ] && [ ! -L .update/update.log ]; then
+    printf '.update/update.log'
+  else
+    printf '/dev/null'
   fi
-fi
-STATE="$DIR/.update"
-JOURNAL="$STATE/journal"
-LAST="$STATE/last"
-LOCK="$STATE/lock"
-LOG="$STATE/update.log"
-cd "$DIR" 2>/dev/null || { printf '%s\n' "There is no folder $DIR."; exit 4; }
-# The pin is read from .env, never from the shell that happens to run this.
-unset ZIGBOT_IMAGE OMB_IMAGE
-# A rootless Podman install (deploy/podman/install.sh) runs the server as its user's own systemd service, from the Quadlet
-# unit that podman.unit names. The steps are the same, through Podman and `systemctl --user` (podman_compose below).
-UNIT=""
-STORE=Docker
-if [ -f podman.unit ]; then
-  UNIT=$(head -n 1 podman.unit)
-  STORE=Podman
-fi
-if [ -z "$SERVICE" ]; then
-  SERVICE=omb
-  if [ -z "$UNIT" ] && docker compose config --services 2>/dev/null | grep -qx zigbot; then SERVICE=zigbot; fi
-fi
-# The commands this script names when a person has to step in.
-STOP_HINT="docker compose stop" START_HINT="docker compose up -d" LOGS_HINT="docker compose logs $SERVICE"
+}
 
-# A step interrupted while its output goes to the log still speaks to the terminal.
-exec 3>&1
-# The answers to its questions are read from fd 4, and nothing else this script starts sees them: `docker compose exec`
-# forwards its standard input to the container and would swallow a `yes` typed or piped ahead of the question.
-exec 4<&0 </dev/null
 say() {
-  printf '%s\n' "$*" >&3 2>/dev/null
-  if [ -d "$STATE" ] && [ ! -L "$STATE" ] && [ ! -L "$LOG" ]; then printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$LOG" 2>/dev/null; fi
+  local file
+  printf '%s\n' "$*" 2>/dev/null
+  file=$(log_file)
+  [ "$file" = /dev/null ] || printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >>"$file" 2>/dev/null
   return 0
 }
+
+# Runs a command with its output in the log only.
+logged() { "$@" >>"$(log_file)" 2>&1; }
+
 refuse() {
   say "$*"
   exit 4
 }
-# What was typed after `question`, or nothing when there is no one to answer (no terminal, end of input).
-ask() {
-  local answer=""
-  printf '%s' "$1" >&3 2>/dev/null
-  read -r answer <&4 || answer=""
-  # A terminal echoes the Enter that ends the answer; anything else does not.
-  [ -t 4 ] || printf '\n' >&3 2>/dev/null
-  printf '%s' "$answer"
+
+usage() {
+  cat <<'EOF'
+Usage: ./update.sh [options]
+  (no option)            update to the stable version
+  --version X.Y.Z        update to that version
+  --image REF            update to that exact image
+  --check                say what a run would do; change nothing
+  --rollback             go back to before the last update (asks first)
+  --yes, -y              with --rollback: do not ask
+  --allow-older          also to an older version, with the data copied first
+  --replace-local-build  also replace an image built on this server
+  --dir PATH             the install folder
+  --print-target         print the image and version a run would take
+  -h, --help             show this help
+EOF
 }
-compose() { docker compose "$@"; }
-container() { compose ps -aq "$SERVICE" 2>/dev/null | head -n 1; }
-inspect() { docker inspect -f "$1" "$2" 2>/dev/null; }
-image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
-published_ref() { docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null | grep "^$REPO@" | head -n 1; }
-# The released version an image is labelled with; nothing for a build of main, whose label is the branch.
-# The bots' sandbox (deploy/install.sh): an image that has it says ZIGBOT_SERVER_IMAGE=1 (ZIGBOT_IMAGE=server in builds from
-# before the rename), as the installer's image_has_sandbox reads it; scripts/server-installer.test.ts holds them equal.
-image_has_sandbox() {
-  case "$(docker image inspect -f '{{json .Config.Env}}' "$1" 2>/dev/null || true)" in
-    *'"ZIGBOT_SERVER_IMAGE=1"'* | *'"OMB_SERVER_IMAGE=1"'* | *'"ZIGBOT_IMAGE=server"'* | *'"OMB_IMAGE=server"'*) return 0 ;;
-  esac
-  return 1
+
+bad_usage() {
+  printf '%s\n' "$1" >&2
+  usage >&2
+  exit 4
 }
-# An install the installer set up with the sandbox: its Compose files include compose.box.yaml, which runs the server
-# under the host's sandbox profiles and requires the sandbox.
-install_has_sandbox() {
-  case ":${COMPOSE_FILE:-$(sed -n 's/^COMPOSE_FILE=//p' .env 2>/dev/null | tail -n 1)}:" in *:compose.box.yaml:*) return 0 ;; esac
-  return 1
-}
-image_version() { docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null | sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p'; }
-if [ -n "$UNIT" ]; then
-  # The unit's name is its container's: zigbot.container runs zigbot.service, container zigbot.
-  SERVER_UNIT=$(basename "$UNIT" .container)
-  STOP_HINT="systemctl --user stop $SERVER_UNIT" START_HINT="systemctl --user start $SERVER_UNIT" LOGS_HINT="journalctl --user -u $SERVER_UNIT"
-  # Podman takes the same commands as Docker here. The helpers mount the data folder, which SELinux labels for the
-  # server's container alone, so they run without a label of their own.
-  docker() { if [ "$1" = run ]; then shift; podman run --security-opt label=disable "$@"; else podman "$@"; fi; }
-  compose() { podman_compose "$@"; }
-fi
-# Image= in the unit follows ZIGBOT_IMAGE in .env, the one place an update pins it.
-unit_image() {
-  local image
-  image=$(env_image)
-  printf '%s' "$image" | grep -Eqx '[A-Za-z0-9/:._@-]+' || return 1
-  [ -f "$UNIT" ] && grep -q '^Image=' "$UNIT" || return 1
-  sed "s|^Image=.*|Image=$image|" "$UNIT" >"$UNIT.update.tmp" && mv "$UNIT.update.tmp" "$UNIT"
-}
-# The Compose commands this script uses, for the one service of a Podman install. It has no Caddy.
-podman_compose() {
-  local verb=$1
-  shift
-  case "$verb" in
-    stop) systemctl --user stop "$SERVER_UNIT.service" ;;
-    up) unit_image && systemctl --user daemon-reload && systemctl --user restart "$SERVER_UNIT.service" ;;
-    ps) if [ "${1:-}" = -aq ]; then podman ps -aq --filter "name=^$SERVER_UNIT\$"; fi ;;
-    exec)
-      # `exec -T <service> …`: the container is the unit's, and nothing is forwarded to its standard input.
-      shift 2
-      podman exec "$SERVER_UNIT" "$@" </dev/null
+
+# ---- arguments -------------------------------------------------------------------------------------------------------
+
+opt_version=''
+opt_image=''
+opt_dir=''
+opt_check=''
+opt_rollback=''
+opt_allow_older=''
+opt_replace_local=''
+opt_yes=''
+opt_print=''
+
+value_option() {
+  local ref_pattern='^[A-Za-z0-9._:/@-]+$' version_pattern='^[0-9]+\.[0-9]+\.[0-9]+$'
+  case $1 in
+    --version)
+      opt_version=${2#v}
+      [[ $opt_version =~ $version_pattern ]] || bad_usage "--version takes a released version, like 1.2.3"
       ;;
-    # The container's own lines: not systemd's about it, nor the container id Podman prints as it starts one.
-    logs) journalctl --user -u "$SERVER_UNIT.service" -t "$SERVER_UNIT" -n 40 -o cat --no-pager | grep -Ev '^[0-9a-f]{64}$' ;;
-    *) return 1 ;;
+    --image)
+      opt_image=$2
+      [[ $opt_image =~ $ref_pattern ]] || bad_usage "--image takes an image reference"
+      ;;
+    --dir) opt_dir=$2 ;;
   esac
 }
-name_of() { if [ -n "${2:-}" ]; then printf '%s' "$2"; else printf '%s' "$1" | sed 's/^.*sha256:\(.\{12\}\).*$/image \1/'; fi; }
-old_name() { name_of "${J_previous:-$J_previous_id}" "$J_previous_version"; }
-new_name() { name_of "$J_target" "$J_version"; }
-is_version() { printf '%s' "$1" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; }
-# True when version $1 is older than version $2 (both X.Y.Z).
-older_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$1" ]; }
 
-# The string value of a top-level key of the JSON object on stdin, when the object has that key exactly once and it is
-# a string. Nested objects and arrays (a record's `history`) are stepped over, never matched.
-json_top() {
-  LC_ALL=C awk -v want="$1" '
-    { text = text $0 "\n" }
-    END {
-      n = length(text)
-      depth = 0
-      expect = ""
-      key = ""
-      found = 0
-      value = ""
-      for (i = 1; i <= n; i++) {
-        c = substr(text, i, 1)
-        if (c == "\"") {
-          start = i + 1
-          for (i++; i <= n; i++) {
-            c = substr(text, i, 1)
-            if (c == "\\") i++
-            else if (c == "\"") break
-          }
-          s = substr(text, start, i - start)
-          if (depth == 1 && expect == "value") {
-            if (key == want) { found++; value = s }
-            expect = ""
-          } else if (depth == 1) key = s
-        } else if (c == ":") {
-          if (depth == 1) expect = "value"
-        } else if (c == "{" || c == "[") {
-          if (depth == 1 && expect == "value") { if (key == want) found += 2; expect = "" }
-          depth++
-        } else if (c == "}" || c == "]") {
-          depth--
-        } else if (c == ",") {
-          if (depth == 1) expect = ""
-        } else if (c !~ /[ \t\r\n]/ && depth == 1 && expect == "value") {
-          if (key == want) found += 2
-          expect = ""
-        }
-      }
-      if (found != 1) exit 1
-      print value
-    }'
+parse_args() {
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --version | --image | --dir)
+        { [ $# -ge 2 ] && [ -n "$2" ]; } || bad_usage "$1 needs a value"
+        value_option "$1" "$2"
+        shift
+        ;;
+      --check) opt_check=1 ;;
+      --rollback) opt_rollback=1 ;;
+      --allow-older) opt_allow_older=1 ;;
+      --replace-local-build) opt_replace_local=1 ;;
+      --yes | -y) opt_yes=1 ;;
+      --print-target) opt_print=1 ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *) bad_usage "unknown option: $1" ;;
+    esac
+    shift
+  done
 }
 
-# GET $1 into BODY. Returns 0 with the body, 1 when there is no such file (HTTP 404, or a file:// path that is not
-# there), 2 when it could not be asked (no network, a timeout, any other answer).
-fetch() {
-  local url=$1 got code rc headers
-  BODY=""
-  if command -v curl >/dev/null 2>&1; then
-    got=$(curl -sSL --max-time 20 -w '\n%{http_code}' "$url" 2>/dev/null)
-    rc=$?
-    code=${got##*$'\n'}
-    BODY=${got%$'\n'*}
-    case "$rc:$code" in
-      0:200 | 0:000) return 0 ;;
-      0:404 | 37:*) BODY=""; return 1 ;;
-      *) BODY=""; return 2 ;;
-    esac
+# ---- the install folder ----------------------------------------------------------------------------------------------
+
+holds_install() { [ -f "$1/docker-compose.yml" ] || [ -f "$1/compose.yaml" ] || [ -f "$1/podman.unit" ]; }
+
+default_dir() {
+  local own
+  own=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd) || own=$PWD
+  if holds_install "$own"; then
+    printf '%s' "$own"
+  elif [ -f /opt/zynai/compose.yaml ]; then
+    printf /opt/zynai
+  else
+    printf '%s' "$own"
   fi
-  headers=$(mktemp) || return 2
-  BODY=$(wget -S -T 20 -qO- "$url" 2>"$headers")
-  rc=$?
-  if [ "$rc" = 0 ]; then rm -f "$headers"; return 0; fi
-  BODY=""
-  if grep -q 'HTTP/[0-9.]* 404' "$headers"; then rm -f "$headers"; return 1; fi
-  rm -f "$headers"
+}
+
+enter_install() {
+  [ -n "$opt_dir" ] || opt_dir=$(setting INSTALL_DIR)
+  [ -n "$opt_dir" ] || opt_dir=$(default_dir)
+  if ! cd -- "$opt_dir" 2>/dev/null; then
+    say "There is no install folder $opt_dir. Nothing was changed."
+    exit 4
+  fi
+  install_dir=$PWD
+}
+
+owner_of() { ls -nd -- "$1" 2>/dev/null | awk '{ print $3 }'; }
+
+# A run the app asked for: the server can write into this folder, so nothing in it may lead elsewhere.
+refuse_links() {
+  local path owner
+  for path in .update .update/journal .update/journal.tmp .update/last .update/last.tmp .update/lock .update/update.log \
+    .update/env.before .update/env.absent .env .env.update.tmp; do
+    [ ! -L "$path" ] || refuse "$install_dir/$path is a link, so an update asked for by the app will not touch it. Nothing was changed."
+  done
+  [ -e .update ] || return 0
+  owner=$(owner_of .update)
+  [ "$owner" = "$(id -u)" ] || [ "$owner" = "$(owner_of .)" ] ||
+    refuse "$install_dir/.update belongs to another user. Nothing was changed."
+}
+
+# ---- .env ------------------------------------------------------------------------------------------------------------
+
+env_value() {
+  local value
+  [ -r .env ] || return 0
+  value=$(sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r')
+  value=${value#\"}
+  printf '%s' "${value%\"}"
+}
+
+pinned_image() { env_value ZYNAI_IMAGE; }
+
+# Puts line $2 (empty: nothing) in place of the lines matching the awk pattern $1, keeping the rest and the mode.
+env_replace() {
+  if [ -f .env ]; then
+    cp -p .env .env.update.tmp &&
+      awk -v pattern="$1" -v line="$2" '
+        $0 ~ pattern { if (line != "" && !put) { print line; put = 1 } next }
+        { print }
+        END { if (line != "" && !put) print line }
+      ' .env >.env.update.tmp &&
+      mv -f .env.update.tmp .env
+  elif [ -n "$2" ]; then
+    (umask 077 && printf '%s\n' "$2" >.env.update.tmp) && mv -f .env.update.tmp .env
+  fi
+}
+
+set_image() { env_replace '^ZYNAI_IMAGE=' "ZYNAI_IMAGE=$1"; }
+
+compose_files() { printf '%s' "${COMPOSE_FILE:-$(env_value COMPOSE_FILE)}"; }
+
+sandboxed() { [[ $(compose_files) == *compose.box.yaml* ]]; }
+
+drop_box_file() {
+  local rest
+  rest=$(compose_files | tr ':' '\n' | grep -v 'compose\.box\.yaml$' | paste -s -d : -)
+  [ -z "${COMPOSE_FILE:-}" ] || export COMPOSE_FILE="$rest"
+  [ -n "${COMPOSE_FILE:-}" ] || unset COMPOSE_FILE
+  env_replace '^COMPOSE_FILE=' "${rest:+COMPOSE_FILE=$rest}"
+}
+
+# ---- Docker or Podman ------------------------------------------------------------------------------------------------
+
+by_runner=0
+runtime=docker
+runtime_name=Docker
+unit=''
+unit_file=''
+service=zynai
+
+detect_runtime() {
+  [ -f podman.unit ] || return 0
+  runtime=podman
+  runtime_name=Podman
+  IFS= read -r unit_file <podman.unit || true
+  unit=${unit_file##*/}
+  unit=${unit%.container}
+}
+
+podman_ready() {
+  local uid
+  uid=$(id -u)
+  [ "$uid" != 0 ] || refuse "This server runs under Podman, which belongs to the user who installed it: run without sudo, as that user."
+  if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$uid" ]; then export XDG_RUNTIME_DIR="/run/user/$uid"; fi
+  command -v podman >/dev/null 2>&1 || refuse "Podman is not installed for this user. Nothing was changed."
+  systemctl --user show-environment >/dev/null 2>&1 || refuse "This user's systemd is not running (log in as that user directly). Nothing was changed."
+  [ -f "$unit_file" ] || refuse "The service file $unit_file is missing. Nothing was changed."
+  if command -v loginctl >/dev/null 2>&1 && [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = no ]; then
+    say "Note: linger is off, so the server stops when you log out (sudo loginctl enable-linger $(id -un))."
+  fi
+}
+
+requirements() {
+  if [ "$runtime" = podman ]; then
+    podman_ready
+    return 0
+  fi
+  docker compose version >/dev/null 2>&1 || refuse "Docker Compose is needed and did not answer. Nothing was changed."
+  [ -f docker-compose.yml ] || [ -f compose.yaml ] || [ -n "${COMPOSE_FILE:-}" ] ||
+    refuse "There is no Compose file in $install_dir. Nothing was changed."
+}
+
+choose_service() {
+  [ "$runtime" = docker ] || return 0
+  service=$(setting UPDATE_SERVICE)
+  [ -z "$service" ] || return 0
+  service=zynai
+}
+
+run_helper() {
+  local label=(--rm --network none --user 0:0 --label com.zynai.role=update-helper --entrypoint sh)
+  if [ "$runtime" = podman ]; then
+    # The data folder's SELinux label is the server's alone.
+    podman run --security-opt label=disable "${label[@]}" "$@"
+  else
+    docker run "${label[@]}" "$@"
+  fi
+}
+
+server_id() {
+  if [ "$runtime" = podman ]; then
+    podman ps -aq --filter "name=^$unit\$" 2>/dev/null | head -n 1
+  else
+    docker compose ps -aq "$service" 2>/dev/null | head -n 1
+  fi
+}
+
+inside() {
+  if [ "$runtime" = podman ]; then
+    podman exec "$unit" "$@"
+  else
+    docker compose exec -T "$service" "$@"
+  fi
+}
+
+stop_server() {
+  if [ "$runtime" = podman ]; then
+    systemctl --user stop "$unit.service"
+  else
+    docker compose stop
+  fi
+}
+
+# Writes the image .env names into the Quadlet file, the only place the service reads it from.
+write_unit_image() {
+  local image pattern='^[A-Za-z0-9/:._@-]+$'
+  image=$(pinned_image)
+  [[ $image =~ $pattern ]] && grep -q '^Image=' "$unit_file" &&
+    cp -p "$unit_file" "$unit_file.tmp" && sed "s|^Image=.*|Image=$image|" "$unit_file" >"$unit_file.tmp" &&
+    mv -f "$unit_file.tmp" "$unit_file"
+}
+
+# start_server [force]: force makes new containers, so a restart count from a failed start is not carried over.
+start_server() {
+  if [ "$runtime" = podman ]; then
+    write_unit_image && systemctl --user daemon-reload && systemctl --user restart "$unit.service"
+  else
+    docker compose up -d --no-build ${1:+--force-recreate}
+  fi
+}
+
+stop_command() {
+  if [ "$runtime" = podman ]; then printf 'systemctl --user stop %s.service' "$unit"; else printf 'docker compose stop'; fi
+}
+
+start_command() {
+  if [ "$runtime" = podman ]; then printf 'systemctl --user start %s.service' "$unit"; else printf 'docker compose up -d'; fi
+}
+
+log_command() {
+  if [ "$runtime" = podman ]; then printf 'journalctl --user -t %s' "$unit"; else printf 'docker compose logs %s' "$service"; fi
+}
+
+last_log_line() {
+  if [ "$runtime" = podman ]; then
+    journalctl --user -t "$unit" -n 40 -o cat 2>/dev/null | grep -Ev '^[0-9a-f]{64}$'
+  else
+    docker compose logs --no-log-prefix --tail 40 "$service" 2>/dev/null
+  fi | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c 1-300
+}
+
+# Verified: the server's container is gone or not running.
+stop_and_check() {
+  local id
+  logged stop_server || return 1
+  id=$(server_id)
+  [ -z "$id" ] || [ "$("$runtime" inspect -f '{{.State.Running}}' "$id" 2>/dev/null)" = false ]
+}
+
+inspect_container() { "$runtime" inspect -f "$1" "$2" 2>/dev/null; }
+
+image_id() { "$runtime" image inspect -f '{{.Id}}' "$1" 2>/dev/null; }
+
+# The version an image was released as, or nothing (a build of main is labelled with its branch).
+label_version() {
+  local label pattern='^v?[0-9]+\.[0-9]+\.[0-9]+$'
+  label=$("$runtime" image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null) || return 0
+  [[ $label =~ $pattern ]] && printf '%s' "${label#v}"
+  return 0
+}
+
+published_ref() {
+  "$runtime" image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$1" 2>/dev/null |
+    grep "^$REPOSITORY@sha256:" | head -n 1
+}
+
+has_sandbox() {
+  "$runtime" image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null |
+    grep -x ZYNAI_SERVER_IMAGE=1 >/dev/null
+}
+
+# ---- asking the server -----------------------------------------------------------------------------------------------
+
+# Prints the string under a top-level key of the JSON on standard input, only when that key occurs exactly once there.
+top_string() {
+  awk -v wanted="$1" '
+    { doc = doc $0 " " }
+    END {
+      length_ = length(doc)
+      for (i = 1; i <= length_; i++) {
+        c = substr(doc, i, 1)
+        if (quoted) {
+          if (c == "\\") { text = text substr(doc, i, 2); i++ }
+          else if (c != "\"") text = text c
+          else {
+            quoted = 0
+            if (depth != 1) continue
+            if (expect) { if (key == wanted) { found = text; strings++ } expect = 0; continue }
+            rest = substr(doc, i + 1)
+            if (match(rest, /^[ \t\r]*:/)) { key = text; if (key == wanted) seen++; expect = 1; i += RLENGTH }
+          }
+          continue
+        }
+        if (c == "\"") { quoted = 1; text = "" }
+        else if (c == "{" || c == "[") { depth++; expect = 0 }
+        else if (c == "}" || c == "]") depth--
+        else if (c !~ /[ \t\r]/) expect = 0
+      }
+      if (seen == 1 && strings == 1) print found
+    }
+  '
+}
+
+# Asks the server from inside its container, so the answer is its own and its port its own.
+ask_server() {
+  inside sh -c "curl -sf --max-time $2 \"http://127.0.0.1:\${ZYNAI_PORT:-8799}$1\"" 2>/dev/null
+}
+
+server_version() { ask_server /.well-known/zynai/environment 5 | top_string version; }
+
+answers() { [[ $(ask_server /api/health 5) == *zynai* ]]; }
+
+CLI='exec zynai'
+
+engine_ready() {
+  local count
+  count=$(ask_server /api/health/engines 10 | sed -n 's/.*"engines"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+  if [ -n "$count" ]; then
+    [ "$count" -gt 0 ]
+    return
+  fi
+  inside sh -c "$CLI doctor" >/dev/null 2>&1
+}
+
+caddy_running() { [ -n "$(docker compose ps -q --status running caddy 2>/dev/null)" ]; }
+
+# ---- waiting for a version -------------------------------------------------------------------------------------------
+
+poll_s=5
+wait_s=120
+engine_wait_s=120
+why=''
+
+# await_healthy IMAGE_ID VERSION SECONDS: three good answers in a row from one container of that image.
+await_healthy() {
+  local deadline=$((SECONDS + $3)) good=0 last_id='' id state status restarts image said
+  while :; do
+    id=$(server_id)
+    if [ -z "$id" ]; then
+      why="it stopped as it started"
+      return 1
+    fi
+    [ "$id" = "$last_id" ] || good=0
+    last_id=$id
+    if state=$(inspect_container '{{.State.Status}} {{.RestartCount}} {{.Image}}' "$id"); then
+      read -r status restarts image <<<"$state"
+      if [ "$image" != "$1" ]; then
+        why="it is not running the image it should"
+        return 1
+      fi
+      if [ "$status" = exited ] || [ "$status" = dead ]; then
+        why="it stopped: $(last_log_line)"
+        return 1
+      fi
+      if [ "${restarts:-0}" -ge 3 ]; then
+        why="it kept stopping"
+        return 1
+      fi
+      if [ "$status" = running ] && answers; then good=$((good + 1)); else good=0; fi
+      if [ "$good" -ge 3 ]; then
+        [ -n "$2" ] || return 0
+        said=$(server_version)
+        [ "$said" = "$2" ] && return 0
+        why="it says it is version ${said:-unknown}, not $2"
+        return 1
+      fi
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      why="it did not answer within $3 seconds"
+      return 1
+    fi
+    sleep "$poll_s"
+  done
+}
+
+# Engines and Caddy, when they worked before the update.
+await_whole() {
+  local deadline=$((SECONDS + $1)) check
+  if [ "$j_engine" = ready ]; then
+    until engine_ready; do
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        why="no engine can start a bot on it, and one could before"
+        return 1
+      fi
+      sleep "$poll_s"
+    done
+  fi
+  [ "$j_caddy" = running ] || return 0
+  for check in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    caddy_running && return 0
+    [ "$check" = 12 ] || sleep "$poll_s"
+  done
+  why="Caddy, which serves HTTPS, did not start again"
+  return 1
+}
+
+await_new() { await_healthy "$j_target_id" "$j_version" "$wait_s" && await_whole "$engine_wait_s"; }
+
+doctor_repair() {
+  local output command="$CLI doctor --data --fix --json" fixed='"fixed"[[:space:]]*:[[:space:]]*[1-9]' id
+  say "Running the new version's doctor on the data..."
+  id=$(server_id)
+  if [ -n "$id" ] && [ "$(inspect_container '{{.State.Running}}' "$id")" = true ]; then
+    output=$(inside sh -c "$command" 2>&1)
+  elif [ "$runtime" = docker ]; then
+    logged stop_server
+    output=$(docker compose run --rm --no-deps -T "$service" sh -c "$command" 2>&1)
+  else
+    return 1
+  fi
+  logged printf '%s\n' "$output"
+  [[ $output =~ $fixed ]] || return 1
+  say "The doctor repaired the data. Starting again..."
+  logged start_server force
+}
+
+# ---- the journal -----------------------------------------------------------------------------------------------------
+
+journal_clear() {
+  local key
+  for key in $JOURNAL_KEYS; do printf -v "j_$key" '%s' ''; done
+}
+
+journal_write() {
+  local key name
+  for key in $JOURNAL_KEYS; do
+    name=j_$key
+    printf '%s=%s\n' "$key" "${!name}"
+  done >.update/journal.tmp && mv -f .update/journal.tmp .update/journal
+}
+
+journal_read() {
+  local line key pattern='^[a-z_]+$'
+  journal_clear
+  while IFS= read -r line || [ -n "$line" ]; do
+    key=${line%%=*}
+    [[ $key =~ $pattern ]] && [[ " $JOURNAL_KEYS " == *" $key "* ]] && printf -v "j_$key" '%s' "${line#*=}"
+  done <"$1"
+}
+
+phase() {
+  j_phase=$1
+  journal_write || say "Could not record the update's progress in .update/journal."
+}
+
+# Set while this run has a journal of its own, which an interrupt undoes.
+own_journal=''
+
+journal_drop() {
+  rm -f .update/journal .update/journal.tmp
+  own_journal=''
+}
+
+journal_finish() {
+  mv -f .update/journal .update/last
+  own_journal=''
+}
+
+# A version's name for people: its number, or the start of its digest.
+name_of() {
+  local digest=${2##*sha256:}
+  if [ -n "$1" ]; then printf '%s' "$1"; else printf 'image %s' "${digest:0:12}"; fi
+}
+
+new_name() { name_of "$j_version" "$j_target_id"; }
+old_name() { name_of "$j_previous_version" "$j_previous_id"; }
+
+# ---- the lock --------------------------------------------------------------------------------------------------------
+
+take_lock() {
+  local pid=''
+  local denied="$install_dir cannot be written by this user, so nothing was changed. Run this as the folder's owner or with sudo."
+  [ -w . ] || refuse "$denied"
+  [ -d .update ] || mkdir -m 700 .update 2>/dev/null || refuse "$denied"
+  chmod 700 .update 2>/dev/null ||
+    refuse "$install_dir/.update cannot be closed to other accounts (chmod 700 failed), so nothing was changed. Run this as its owner or with sudo."
+  [ -w .update ] || refuse "$denied"
+  if ! mkdir .update/lock 2>/dev/null; then
+    IFS= read -r pid 2>/dev/null <.update/lock/pid
+    if [[ $pid =~ ^[0-9]+$ ]] && { kill -0 "$pid" 2>/dev/null || [ -d "/proc/$pid" ]; }; then
+      say "Another update is running (process $pid). Wait for it to finish."
+      exit 3
+    fi
+    rm -rf .update/lock
+    if ! mkdir .update/lock 2>/dev/null; then
+      say "Another update has just started. Wait for it to finish."
+      exit 3
+    fi
+  fi
+  printf '%s\n' "$$" >.update/lock/pid
+  trap 'rm -rf .update/lock' EXIT
+  locked=1
+}
+
+# A person's run lets the app's button try a stable version it had given up on.
+unblock_button() {
+  local state states
+  states=$(setting UPDATE_STATE_DIR)
+  for state in ${states:-/var/lib/zynai-update}; do
+    if grep -qxF "dir=$install_dir" "$state/status/runner" 2>/dev/null; then rm -f "$state/blocked" 2>/dev/null; fi
+  done
+}
+
+# ---- the version to run ----------------------------------------------------------------------------------------------
+
+fetched=''
+
+# 0 with the body in fetched, 1 when there is no such file, 2 when it could not be asked.
+http_get() {
+  local answer status headers
+  fetched=''
+  case $1 in
+    file://*)
+      [ -e "${1#file://}" ] || return 1
+      fetched=$(cat -- "${1#file://}") || return 2
+      return 0
+      ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    answer=$(curl -sS -L --max-time 20 -w '\n%{http_code}' "$1" 2>/dev/null) || return 2
+    status=${answer##*$'\n'}
+    fetched=${answer%$'\n'*}
+  else
+    headers=$(mktemp) || return 2
+    fetched=$(wget -T 20 -S -O - "$1" 2>"$headers")
+    status=$(awk '$1 ~ /^HTTP\// { code = $2 } END { print code }' "$headers")
+    rm -f "$headers"
+  fi
+  case $status in
+    200) return 0 ;;
+    404) return 1 ;;
+  esac
   return 2
 }
 
-# The journal: one `key=value` per line, written whole and renamed into place.
-J_phase="" J_target="" J_target_id="" J_version="" J_previous="" J_previous_id="" J_previous_version=""
-J_data="" J_backup="" J_engine="" J_caddy="" J_running="" J_started="" J_project=""
-JOURNAL_KEYS="phase target target_id version previous previous_id previous_version data backup engine caddy running started project"
-write_record() {
-  local file=$1 key
-  for key in $JOURNAL_KEYS; do eval "printf '%s=%s\n' \"$key\" \"\$J_$key\""; done >"$file.tmp" && mv "$file.tmp" "$file"
-}
-read_record() {
-  local file=$1 key value
-  [ -f "$file" ] || return 1
-  # shellcheck disable=SC2034 # `value` is read by the eval
-  while IFS='=' read -r key value; do
-    case " $JOURNAL_KEYS " in *" $key "*) eval "J_$key=\$value" ;; esac
-  done <"$file"
-}
-phase() {
-  J_phase=$1
-  write_record "$JOURNAL"
+target=''
+target_version=''
+channel=''
+
+stable_target() {
+  local url newest got tag
+  local digest_pattern="^ghcr\.io/ayyappan9115/zyn-ai@sha256:[0-9a-f]{64}\$" version_pattern='^[0-9]+\.[0-9]+\.[0-9]+$'
+  url=$(setting STABLE_URL https://raw.githubusercontent.com/Ayyappan9115/zyn-ai-releases/main/channels/stable.json)
+  http_get "$url"
+  got=$?
+  if [ "$got" = 0 ]; then
+    target=$(printf '%s\n' "$fetched" | top_string image)
+    target_version=$(printf '%s\n' "$fetched" | top_string version)
+    [[ $target =~ $digest_pattern && $target_version =~ $version_pattern ]] ||
+      refuse "The stable channel at $url names no image this script accepts. Nothing was changed."
+    channel=stable
+    return 0
+  fi
+  [ "$got" = 1 ] || refuse "Could not ask $url for the stable version. Try again, or name one with --version X.Y.Z. Nothing was changed."
+  newest=$(setting NEWEST_URL https://api.github.com/repos/Ayyappan9115/zyn-ai-releases/releases/latest)
+  http_get "$newest" || refuse "Could not ask $newest for the newest release. Try again, or name one with --version X.Y.Z. Nothing was changed."
+  tag=$(printf '%s\n' "$fetched" | top_string tag_name)
+  target_version=${tag#v}
+  [[ $target_version =~ $version_pattern ]] || refuse "$newest names no release. Name one with --version X.Y.Z. Nothing was changed."
+  target=$REPOSITORY:v$target_version
+  channel=newest
 }
 
-file_owner() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1" 2>/dev/null; }
-# SECURITY: at the server's request, root runs this in a folder its owner can change (a checkout): then nothing is written
-# through a link there, nor into a .update that belongs to anyone but this user or the folder's owner. A person's own run
-# is theirs to decide, links included.
-unsafe_path() {
-  local path owner
-  for path in "$STATE" "$JOURNAL" "$JOURNAL.tmp" "$LAST" "$LAST.tmp" "$LOCK" "$LOG" "$STATE/env.before" "$STATE/env.absent" \
-    "$STATE/compose.yaml.before" "$STATE/Caddyfile.before" .env .env.update.tmp compose.yaml compose.yaml.update.tmp Caddyfile Caddyfile.update.tmp; do
-    if [ -L "$path" ]; then printf '%s is a link' "${path#"$DIR"/}"; return 0; fi
-  done
-  if [ -d "$STATE" ]; then
-    owner=$(file_owner "$STATE")
-    if [ "$owner" != "$(id -u)" ] && [ "$owner" != "$(file_owner "$DIR")" ]; then printf '.update belongs to someone else'; return 0; fi
+resolve_target() {
+  if [ -n "$opt_image" ]; then
+    target=$opt_image
+    target_version=''
+    channel=image
+  elif [ -n "$opt_version" ]; then
+    target=$REPOSITORY:v$opt_version
+    target_version=$opt_version
+    channel=version
+  else
+    stable_target
   fi
+}
+
+# True when X.Y.Z $1 is older than $2.
+older_than() {
+  local IFS=. left right part
+  read -r -a left <<<"$1"
+  read -r -a right <<<"$2"
+  for part in 0 1 2; do
+    ((10#${left[part]} < 10#${right[part]})) && return 0
+    ((10#${left[part]} > 10#${right[part]})) && return 1
+  done
   return 1
 }
 
-take_lock() {
-  local unsafe
-  if [ "$BY_RUNNER" = 1 ] && unsafe=$(unsafe_path); then
-    printf '%s\n' "$DIR/$unsafe, so nothing was changed: this script does not write through it. Remove it, then run this again."
-    exit 4
+# older_reason TARGET RUNNING RUNNING_LABEL: prints why moving there counts as going back.
+older_reason() {
+  if [ -z "$1" ]; then
+    printf 'The version of %s cannot be told.' "$target"
+  elif [ -z "$2" ]; then
+    printf 'The version the server runs cannot be told.'
+  elif older_than "$1" "$2"; then
+    printf '%s is older than %s, and an older version may not read what a newer one wrote.' "$1" "$2"
+  elif [ "$1" = "$2" ] && [ -z "$3" ]; then
+    printf 'This server runs a build made after release %s, which may hold changes that release does not. It moves to stable by itself once a newer version is stable.' "$2"
+  else
+    return 1
   fi
-  if ! mkdir -p "$STATE" 2>/dev/null || ! chmod 700 "$STATE" 2>/dev/null || [ ! -w "$STATE" ] || [ ! -w "$DIR" ]; then
-    printf '%s\n' "$DIR cannot be written by this user, so the update could not keep its journal or change .env. Nothing was changed. Run it as the user who owns $DIR, or with sudo."
-    exit 4
-  fi
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    local other
-    other=$(cat "$LOCK/pid" 2>/dev/null || true)
-    if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
-      printf '%s\n' "An update is already running here (process $other). Wait for it to finish."
-      exit 3
-    fi
-    rm -rf "$LOCK"
-    mkdir "$LOCK" 2>/dev/null || { printf '%s\n' "Another update took the lock in $LOCK just now. Wait for it to finish."; exit 3; }
-  fi
-  echo $$ >"$LOCK/pid"
-  trap 'rm -rf "$LOCK"' EXIT
 }
 
-# Helpers run in a short-lived container from the server's own image, as root and without a network.
-helper() { # image, then `-v` mounts as source:target[:ro], then `--` and the shell script
-  local image=$1 mounts=()
-  shift
-  while [ "$1" != -- ]; do mounts+=(-v "$1"); shift; done
-  shift
-  docker run --rm --network none --user 0:0 --label com.mausbot.role=update-helper "${mounts[@]}" --entrypoint sh "$image" -c "$1"
+# ---- what runs now ---------------------------------------------------------------------------------------------------
+
+id=''
+said=''
+running_version=''
+
+inspect_server() {
+  id=$(server_id)
+  [ -n "$id" ] || refuse "There is no server yet; start it once first ($(start_command)). Nothing was changed."
+  journal_clear
+  j_previous_id=$(inspect_container '{{.Image}}' "$id")
+  [ -n "$j_previous_id" ] || refuse "The server's container could not be read. Nothing was changed."
+  j_previous=$(published_ref "$j_previous_id")
+  j_previous_version=$(label_version "$j_previous_id")
+  j_data=$(inspect_container '{{range .Mounts}}{{if eq .Destination "/data"}}{{if .Name}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$id")
+  [ -n "$j_data" ] || refuse "The server has no /data volume. Nothing was changed."
+  if [ "$runtime" = podman ]; then
+    j_project=$unit
+  else
+    j_project=$(inspect_container '{{index .Config.Labels "com.docker.compose.project"}}' "$id")
+  fi
+  j_running=no
+  [ "$(inspect_container '{{.State.Running}}' "$id")" != true ] || j_running=yes
 }
-# `same A B` succeeds when the two folders hold the same entries and every file has the same checksum.
-VERIFY='manifest() { (cd "$1" && find . -print | LC_ALL=C sort && find . -type f -exec sha256sum {} + | LC_ALL=C sort); }
+
+find_running_version() {
+  local pattern='^[0-9]+\.[0-9]+\.[0-9]+$'
+  said=''
+  [ "$j_running" != yes ] || said=$(server_version)
+  if [ "$by_runner" = 1 ]; then
+    # The server must not be able to make itself look older than its image.
+    [ -z "$said" ] || [ "$said" = "$j_previous_version" ] ||
+      refuse "The server says it is version $said and its image says ${j_previous_version:-nothing}. Nothing was changed."
+    running_version=$j_previous_version
+  elif [[ $said =~ $pattern ]]; then
+    running_version=$said
+  else
+    running_version=$j_previous_version
+  fi
+}
+
+# --check
+report() {
+  local reason
+  say "The server runs $(name_of "$j_previous_version" "$j_previous_id")."
+  if [ -n "$said" ] && [ "$said" != "$j_previous_version" ]; then
+    say "It says it is version $said; its image says ${j_previous_version:-no release}."
+  fi
+  [ "$channel" != newest ] || say "No version has been made stable yet, so this takes the newest release."
+  [ ! -f .update/journal ] || say "An earlier update did not finish; a run asks about it first."
+  [ -n "$target_version" ] || target_version=$(label_version "$target")
+  if [ -n "$j_previous" ] && [ "$j_previous" = "$target" ]; then
+    say "That is the version asked for. Nothing to do."
+  elif [ -z "$opt_allow_older" ] && reason=$(older_reason "$target_version" "$running_version" "$j_previous_version"); then
+    say "$reason A run would change nothing without --allow-older."
+  else
+    say "A run would update it to ${target_version:-$target}."
+  fi
+}
+
+# ---- the data copy ---------------------------------------------------------------------------------------------------
+
+# Run by the old image's sh: same A B fails unless both trees hold the same entries with the same contents.
+SAME='set -eu
+listing() {
+  ( cd "$1" && find . -mindepth 1 -printf "%y %m %U:%G %P %l\0" >"/tmp/$2.all" && find . -type f -print0 >"/tmp/$2.files" )
+  sort -z "/tmp/$2.all" >"/tmp/$2.list"
+  sort -z "/tmp/$2.files" >"/tmp/$2.names"
+  ( cd "$1" && xargs -0 -r sha256sum <"/tmp/$2.names" ) >"/tmp/$2.sums"
+}
 same() {
-  a=$(manifest "$1" | sha256sum) && b=$(manifest "$2" | sha256sum) || return 1
-  if [ "$a" != "$b" ]; then echo "the copy differs from the original"; return 1; fi
-  echo "checked: $(cd "$2" && find . -print | wc -l) entries, every file by checksum"
+  listing "$1" one
+  listing "$2" two
+  cmp /tmp/one.list /tmp/two.list
+  cmp /tmp/one.sums /tmp/two.sums
 }
 '
-# A new volume for the copy, named for this update, so the copy from the update before stays until this one is checked.
+COPY="$SAME"'cp -a /from/. /to/
+same /from /to'
+# Renames on one filesystem only, after the staged copy is checked: a failure before them leaves the data as it was.
+RESTORE="$SAME"'rm -rf /to/.zynai-restore /to/.zynai-replaced
+mkdir /to/.zynai-restore
+cp -a /from/. /to/.zynai-restore/
+same /from /to/.zynai-restore
+mkdir /to/.zynai-replaced
+find /to -mindepth 1 -maxdepth 1 ! -name .zynai-restore ! -name .zynai-replaced -exec mv -t /to/.zynai-replaced {} +
+rm -rf /to/.zynai-restore/.zynai-restore /to/.zynai-restore/.zynai-replaced
+find /to/.zynai-restore -mindepth 1 -maxdepth 1 -exec mv -t /to {} +
+rm -rf /to/.zynai-restore /to/.zynai-replaced'
+
 new_backup_name() {
-  local base name at=1
-  base="${J_project:-deploy}_data-before-update-$(date -u +%Y%m%dT%H%M%SZ)"
+  local base name n=1
+  base=${j_project:-deploy}_data-before-update-$(date -u +%Y%m%dT%H%M%SZ)
   name=$base
-  while docker volume inspect "$name" >/dev/null 2>&1; do at=$((at + 1)); name="$base-$at"; done
+  while "$runtime" volume inspect "$name" >/dev/null 2>&1; do
+    n=$((n + 1))
+    name=$base-$n
+  done
   printf '%s' "$name"
 }
-make_backup_volume() { # name image
-  local by=()
-  [ "$BY_RUNNER" = 1 ] && by=(--label "$RUNNER_COPY")
-  docker volume create --label "$BACKUP_ROLE" --label "com.mausbot.project=$J_project" --label "com.mausbot.data=$J_data" --label "com.mausbot.image=$2" ${by[@]+"${by[@]}"} "$1" >/dev/null
-}
-copy_aside() { # data backup image: copy, then check the copy against the data, file by file
-  docker run --rm --network none --user 0:0 --label com.mausbot.role=update-helper -v "$1:/from:ro" -v "$2:/to" --entrypoint cp "$3" -a /from/. /to/ || return 1
-  helper "$3" "$1:/from:ro" "$2:/to:ro" -- "$VERIFY"'same /from /to'
-}
-# Every copy of this install's data but the one this update made, dropped once that one has been checked. On a run the
-# server asked for, only the runner's own, and never the newest one before this: a server that damaged its data and then
-# asked would otherwise leave only the damaged copy.
-drop_older_copies() {
-  local volume keep=1
-  if [ "$BY_RUNNER" = 1 ]; then
-    for volume in $(docker volume ls -q --filter "label=$BACKUP_ROLE" --filter "label=com.mausbot.data=$J_data" --filter "label=$RUNNER_COPY" 2>/dev/null | LC_ALL=C sort -r); do
-      [ "$volume" = "$J_backup" ] && continue
-      if [ "$keep" -gt 0 ]; then keep=$((keep - 1)); else docker volume rm -f "$volume" >>"$LOG" 2>&1; fi
-    done
-    return 0
-  fi
-  for volume in $(docker volume ls -q --filter "label=$BACKUP_ROLE" --filter "label=com.mausbot.data=$J_data" 2>/dev/null); do
-    [ "$volume" = "$J_backup" ] || docker volume rm -f "$volume" >>"$LOG" 2>&1
-  done
-}
-# Puts the copy back. The copy goes into a new folder in the data first and is checked there; only then are the data's
-# entries swapped for it, by renames on one filesystem. A restore that fails before the swap leaves the data as it was.
-put_back() { # backup data image
-  helper "$3" "$1:/from:ro" "$2:/to" -- "$VERIFY"'set -u
-stage=/to/.zigbot-restore
-old=/to/.zigbot-replaced
-rm -rf "$stage" "$old" /to/.omb-restore /to/.omb-replaced
-mkdir "$stage" || exit 1
-if ! cp -a /from/. "$stage"/ || ! same /from "$stage"; then rm -rf "$stage"; exit 1; fi
-mkdir "$old" || exit 1
-find /to -mindepth 1 -maxdepth 1 ! -name .zigbot-restore ! -name .zigbot-replaced -exec mv {} "$old"/ \; || exit 1
-find "$stage" -mindepth 1 -maxdepth 1 -exec mv {} /to/ \; || exit 1
-rmdir "$stage" && rm -rf "$old"'
-}
-room_for_copy() { # data backup image → 0 when there is room where the copy goes, or when it cannot be measured
-  local sizes used free
-  # The copy lands in a Docker volume, under Docker's own folder, which for a bind-mounted data folder is another disk.
-  sizes=$(helper "$3" "$1:/from:ro" "$2:/to" -- 'du -sk /from | cut -f1; df -Pk /to | tail -n 1 | tr -s " " | cut -d" " -f4' 2>/dev/null) || return 0
-  used=$(printf '%s\n' "$sizes" | sed -n 1p)
-  free=$(printf '%s\n' "$sizes" | sed -n 2p)
-  case "$used$free" in '' | *[!0-9]*) return 0 ;; esac
-  NEEDED_MB=$(((used + used / 10) / 1024 + 1024))
-  FREE_MB=$((free / 1024))
-  [ "$FREE_MB" -ge "$NEEDED_MB" ]
+
+remove_backup() { [ -z "$j_backup" ] || logged "$runtime" volume rm "$j_backup"; }
+
+no_copy() {
+  remove_backup
+  journal_drop
+  say "$1 Nothing was changed."
+  if [ "$by_runner" = 1 ]; then exit 6; fi
+  exit 4
 }
 
-# After a rollback .env is exactly as it was, unless it named a tag that moves: the installer's `stable`, `latest`, or no
-# image at all (the Compose file's `latest`). Such a tag may have moved since, and a later run of the installer or
-# `docker compose pull` would follow it and undo the rollback, so the version that ran before is pinned by its digest
-# instead. A digest or a released version's own tag (`:v0.1.150`) never moves, and stays as it was. A version built on
-# this machine has no digest to pin.
-pin_previous() {
-  local named
-  case "$J_previous" in "$REPO@sha256:"*) ;; *) return 0 ;; esac
-  named=$(env_image)
-  case "$named" in
-    *@sha256:* | *:v[0-9]*.[0-9]*.[0-9]*) return 0 ;;
-  esac
-  pin_image "$J_previous"
-}
-# The pinned image: ZIGBOT_IMAGE, else OMB_IMAGE, which an .env written before may still have.
-env_image() {
-  local image
-  image=$(sed -n 's/^ZIGBOT_IMAGE=//p' .env 2>/dev/null | tail -n 1)
-  [ -n "$image" ] || image=$(sed -n 's/^OMB_IMAGE=//p' .env 2>/dev/null | tail -n 1)
-  printf '%s' "$image"
-}
-pin_image() { # writes ZIGBOT_IMAGE=<ref> into .env in place of any ZIGBOT_IMAGE or OMB_IMAGE line, keeping every other line and the file's mode
-  local tmp="$DIR/.env.update.tmp"
-  if [ -f .env ]; then cp -p .env "$tmp" && grep -v -e '^ZIGBOT_IMAGE=' -e '^OMB_IMAGE=' .env >"$tmp"; else : >"$tmp" && chmod 600 "$tmp"; fi
-  printf 'ZIGBOT_IMAGE=%s\n' "$1" >>"$tmp" && mv "$tmp" .env
-}
-# The previous image goes under KEEP_TAG; LEGACY_KEEP_TAG stays only while .env still pins it.
-keep_previous_image() {
-  docker tag "$1" "$KEEP_TAG" >/dev/null 2>&1
-  if [ "$(env_image)" != "$LEGACY_KEEP_TAG" ] && [ -n "$(image_id "$LEGACY_KEEP_TAG")" ]; then
-    docker image rm "$LEGACY_KEEP_TAG" >>"$LOG" 2>&1 || true
-  fi
-}
-# SECURITY: a version without the bots' sandbox, put back by a rollback, ignores compose.box.yaml's ZIGBOT_BOT_BOX=required
-# and would run every bot unconfined under its profiles (made for the sandbox, so looser than Docker's own). The rollback
-# takes compose.box.yaml out of .env's COMPOSE_FILE then, and says so; the installer run again puts it back.
-drop_sandbox_settings() {
-  local files kept tmp="$DIR/.env.update.tmp"
-  install_has_sandbox && ! image_has_sandbox "$J_previous_id" || return 0
-  files=$(sed -n 's/^COMPOSE_FILE=//p' .env | tail -n 1)
-  kept=$(printf '%s\n' "$files" | tr ':' '\n' | { grep -vx 'compose.box.yaml' || true; } | paste -sd: -)
-  cp -p .env "$tmp" && { grep -v '^COMPOSE_FILE=' .env || true; } >"$tmp" || return 1
-  if [ -n "$kept" ]; then printf 'COMPOSE_FILE=%s\n' "$kept" >>"$tmp"; fi
-  mv "$tmp" .env
-  say "$(old_name) has no bots' sandbox, so its settings (compose.box.yaml) were taken out of .env: its bots run beside the server, as they did before. Run the install command again once you update to a version with the sandbox."
-}
-keep_env() {
-  rm -f "$STATE/env.before" "$STATE/env.absent" "$STATE/compose.yaml.before" "$STATE/Caddyfile.before"
-  if [ -f .env ]; then cp -p .env "$STATE/env.before" && chmod 600 "$STATE/env.before"; else : >"$STATE/env.absent"; fi
-}
-# The settings go back with the data, and with them the installer's files when this update moved them.
-restore_env() {
-  if [ -f "$STATE/env.before" ]; then cp -p "$STATE/env.before" "$DIR/.env.update.tmp" && mv "$DIR/.env.update.tmp" .env
-  elif [ -f "$STATE/env.absent" ]; then rm -f .env; fi
-  local file
-  for file in compose.yaml Caddyfile; do
-    if [ -f "$STATE/$file.before" ]; then cp -p "$STATE/$file.before" "$DIR/$file.update.tmp" && mv "$DIR/$file.update.tmp" "$file"; fi
-  done
+create_backup() {
+  local labels sizes used free need
+  labels=(--label com.zynai.role=update-backup --label "com.zynai.project=$j_project" --label "com.zynai.data=$j_data"
+    --label "com.zynai.image=$j_previous_id")
+  [ "$by_runner" != 1 ] || labels+=(--label com.zynai.by=runner)
+  logged "$runtime" volume create "${labels[@]}" "$j_backup" || no_copy "The volume for the data copy could not be created (see .update/update.log)."
+  sizes=$(run_helper -v "$j_data:/from:ro" -v "$j_backup:/to" "$j_previous_id" -c \
+    'du -sk /from | cut -f 1; df -Pk /to | tail -n 1 | tr -s " " | cut -d " " -f 4' 2>>"$(log_file)") || return 0
+  { read -r used && read -r free; } <<<"$sizes" || return 0
+  [[ $used =~ ^[0-9]+$ && $free =~ ^[0-9]+$ ]] || return 0
+  # The data, a tenth more, and a gigabyte.
+  need=$(((used + used / 10) / 1024 + 1024))
+  [ $((free / 1024)) -ge "$need" ] ||
+    no_copy "There is not enough room for a copy of the data: $need MB are needed and $((free / 1024)) MB are free."
 }
 
-# An install the installer (deploy/install.sh) made before Caddy got its own container. Caddy shared the server's
-# network then, and stayed in the old, dead one whenever the server restarted without it: HTTPS refused while both
-# containers looked healthy. The installer rewrites its own two files at every run; an update does the same, with the
-# copies below, which are the installer's own (scripts/server-installer.test.ts keeps them equal).
-INSTALLER_MARK="# Written by Zig Bot's installer (deploy/install.sh)"
-old_installer_layout() { [ -f compose.yaml ] && grep -qF "$INSTALLER_MARK" compose.yaml && grep -q '^ *network_mode: "service:omb"' compose.yaml; }
-# A Compose file of this repository's (path B) with Caddy in the server's network: `git pull` brings the current one.
-old_repository_layout() { [ -f docker-compose.yml ] && grep -q '^ *network_mode: "service:omb"' docker-compose.yml; }
-move_installer_layout() {
-  cp -p compose.yaml "$STATE/compose.yaml.before" && cp -p Caddyfile "$STATE/Caddyfile.before" || return 1
-  installer_compose >compose.yaml.update.tmp && mv compose.yaml.update.tmp compose.yaml &&
-    installer_caddyfile >Caddyfile.update.tmp && mv Caddyfile.update.tmp Caddyfile
-}
-installer_compose_template() {
-  cat <<'COMPOSE'
-# Written by Zig Bot's installer (deploy/install.sh), and written again each time it runs: put your own settings in
-# .env beside this file, which the installer keeps. The server only listens on loopback inside its container, and on
-# two Unix sockets in the `edge` volume, which Caddy, in its own container, reaches it through. A request on a socket is
-# always a remote one to the server. Caddy does not share the server's network: a server that restarted on its own came
-# back in a new one, and left Caddy refusing HTTPS in the old one.
-name: @PROJECT@
-services:
-  @SERVICE@:
-    image: ${ZIGBOT_IMAGE:-${OMB_IMAGE:?run the installer again}}
-    restart: unless-stopped
-    init: true
-    shm_size: 512m
-    volumes:
-      - ./data:/data
-      - edge:/run/zigbot
-      # The Update server button (update-runner.sh, root's folder): the server leaves a request in the first, reads the
-      # outcome in the second.
-      - @RUNNER_STATE@/request:/run/zigbot-update/request
-      - @RUNNER_STATE@/status:/run/zigbot-update/status:ro
-      # The same two folders where server images up to 0.1.203 look for them.
-      - @RUNNER_STATE@/request:/run/omb-update/request
-      - @RUNNER_STATE@/status:/run/omb-update/status:ro
-    environment:
-      ZIGBOT_PORT: "8799"
-      OMB_PORT: "8799"
-      ZIGBOT_WEBHOOK_PORT: "8800"
-      OMB_WEBHOOK_PORT: "8800"
-      ZIGBOT_TUNNEL_SOCKET: /run/zigbot/http.sock
-      OMB_TUNNEL_SOCKET: /run/zigbot/http.sock
-      ZIGBOT_WEBHOOK_SOCKET: /run/zigbot/hooks.sock
-      OMB_WEBHOOK_SOCKET: /run/zigbot/hooks.sock
-      ZIGBOT_WEBHOOK_PUBLIC_URL: https://${DOMAIN}
-      OMB_WEBHOOK_PUBLIC_URL: https://${DOMAIN}
-      ZIGBOT_PUBLIC_URL: https://${DOMAIN}
-      OMB_PUBLIC_URL: https://${DOMAIN}
-      ZIGBOT_SERVER_NAME: ${ZIGBOT_SERVER_NAME:-${OMB_SERVER_NAME:-${DOMAIN}}}
-      OMB_SERVER_NAME: ${ZIGBOT_SERVER_NAME:-${OMB_SERVER_NAME:-${DOMAIN}}}
-      # How the commands the server prints start, on this host.
-      ZIGBOT_CLI_PREFIX: docker compose exec @SERVICE@ zigbot
-      # Passed only when .env sets them: an empty one would still be set, and Settings' own lists are used when not.
-      ZIGBOT_SIGNIN_EMAILS:
-      OMB_SIGNIN_EMAILS:
-      ZIGBOT_SIGNIN_MEMBER_EMAILS:
-      OMB_SIGNIN_MEMBER_EMAILS:
-      ZIGBOT_SIGNIN_SMTP_URL:
-      OMB_SIGNIN_SMTP_URL:
-      ZIGBOT_SIGNIN_SMTP_FROM:
-      OMB_SIGNIN_SMTP_FROM:
-      # "1": phones pair by QR through Zig Bot Relay. Sign in once: docker compose exec @SERVICE@ zigbot login --relay
-      ZIGBOT_PHONE_RELAY:
-      OMB_PHONE_RELAY:
-      # The licence, when .env sets it. A license.key in the data folder is read first, and again while the server runs.
-      ZIGBOT_LICENSE_KEY:
-      OMB_LICENSE_KEY:
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8799/api/health | grep -q openmausbot"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+resume_server() { [ "$j_running" != yes ] || logged start_server || say "The server could not be started again; try: $(start_command)"; }
 
-  caddy:
-    image: caddy:2
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-    # Started with the server, not after it is healthy: Caddy reaches it over the socket
-    # whenever it answers, so `up` never waits on the server's health.
-    depends_on:
-      @SERVICE@:
-        condition: service_started
-    environment:
-      DOMAIN: ${DOMAIN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - edge:/run/zigbot
-      - ./caddy/data:/data
-      - ./caddy/config:/config
-
-volumes:
-  # The two sockets: in memory, made afresh by the server at each start. Not under /data, which every bot's sandbox
-  # sees; the sandbox has its own /run.
-  edge:
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: mode=1777,size=1m
-COMPOSE
-}
-# An install on the old layout is one the installer made as project openmausbot, service omb, and keeps those names.
-installer_compose() {
-  local state=${RUNNER_STATE:-/var/lib/zigbot-update}
-  [ -n "$RUNNER_STATE" ] || [ -d "$state" ] || [ ! -d /var/lib/openmausbot-update ] || state=/var/lib/openmausbot-update
-  installer_compose_template | sed -e "s|@PROJECT@|openmausbot|g" -e "s|@SERVICE@|omb|g" -e "s|@RUNNER_STATE@|$state|g"
-}
-installer_caddyfile() {
-  cat <<'CADDY'
-{$DOMAIN} {
-	encode zstd gzip
-
-	# Webhook ingress is designed to be reachable by third parties (it has its
-	# own per-hook secrets), so it sits outside any login. The path is passed
-	# through unchanged: the receiver routes on /hooks/<id>.
-	handle /hooks/* {
-		reverse_proxy unix//run/zigbot/hooks.sock
-	}
-
-	handle {
-		# No password here: pairing is the login. A basic_auth block would need
-		# variables neither Compose file passes to Caddy, the installer rewrites
-		# this file on every run, and it would refuse clients that send their own
-		# Authorization header. For a second wall, use a tailnet or a firewall.
-		reverse_proxy unix//run/zigbot/http.sock {
-			# SSE: stream events as they arrive
-			flush_interval -1
-			# Compression is `encode`'s job above; the server would gzip its
-			# JSON on its socket otherwise, as for the phone tunnel.
-			header_up -Accept-Encoding
-		}
-	}
-}
-CADDY
+copy_failed() {
+  remove_backup
+  resume_server
+  journal_drop
+  refuse "$1 Nothing was changed, and the server was started again."
 }
 
-# Stops the whole project and checks that the server's container is no longer running: no copy is taken of live data.
-stop_server() {
-  local cid
-  compose stop >>"$LOG" 2>&1 || return 1
-  cid=$(container)
-  [ -z "$cid" ] || [ "$(inspect '{{.State.Running}}' "$cid")" = false ]
+copy_data() {
+  phase backup
+  say "Stopping the server and copying its data aside..."
+  stop_and_check || copy_failed "The server could not be stopped (see .update/update.log), so its data was not copied."
+  logged run_helper -v "$j_data:/from:ro" -v "$j_backup:/to" "$j_previous_id" -c "$COPY" ||
+    copy_failed "Copying the data failed or the copy did not match it."
 }
 
-answers() { compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 5 "http://127.0.0.1:${ZIGBOT_PORT:-${OMB_PORT:-8799}}/api/health"' 2>/dev/null | grep -q openmausbot; }
-reported_version() {
-  compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 5 "http://127.0.0.1:${ZIGBOT_PORT:-${OMB_PORT:-8799}}/.well-known/openmausbot/environment"' 2>/dev/null | json_top version
-}
-# How many engines can start a bot, as the server counts them (GET /api/health/engines, which a hardened server answers
-# a local caller without a session); nothing from a version without that count.
-engine_count() {
-  compose exec -T "$SERVICE" sh -c 'curl -sf --max-time 10 "http://127.0.0.1:${ZIGBOT_PORT:-${OMB_PORT:-8799}}/api/health/engines"' 2>/dev/null |
-    sed -n 's/.*"engines":\([0-9][0-9]*\).*/\1/p' | head -n 1
-}
-# The server's CLI in its container, for `sh -c` with the arguments after it; an image older than its `zigbot` command
-# has only `openmausbot`.
-SERVER_CLI='if command -v zigbot >/dev/null 2>&1; then exec zigbot "$@"; fi; exec openmausbot "$@"'
-# At least one engine can start a bot, within $1 seconds: the server's count, or `zigbot doctor` on a version that
-# has no count (it needs the owner's trust, so on a hardened version without the count this cannot tell).
-engine_ready() {
-  local deadline=$(($(date +%s) + ${1:-0})) count
-  while :; do
-    count=$(engine_count)
-    if [ -n "$count" ]; then
-      [ "$count" -gt 0 ] && return 0
-    elif compose exec -T "$SERVICE" sh -c "$SERVER_CLI" sh doctor >/dev/null 2>&1; then
-      return 0
-    fi
-    [ "$(date +%s)" -lt "$deadline" ] || return 1
-    sleep "$POLL_S"
-  done
-}
-caddy_runs() { compose ps --status running --services 2>/dev/null | grep -qx caddy; }
-last_words() { compose logs --no-color --no-log-prefix --tail 40 "$SERVICE" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c 1-300; }
-
-# The server runs image $1, answers /api/health three times in a row, and (with $2) says it is version $2. Sets WHY.
-wait_healthy() {
-  local want=$1 version=${2:-} deadline=$(($(date +%s) + WAIT_S)) streak=0 cid last_cid="" state status restarts image said
-  WHY=""
-  while :; do
-    cid=$(container)
-    # A Podman install's container goes with the process it ran (systemd starts a new one): gone is stopped.
-    if [ -z "$cid" ] && [ -n "$UNIT" ]; then WHY="it stopped as it started ($(last_words))"; return 1; fi
-    if [ -z "$cid" ]; then WHY="its container is gone"; return 1; fi
-    # Three answers in a row count only from one container: a new one (systemd starts another) begins the count again.
-    if [ "$cid" != "$last_cid" ]; then streak=0; last_cid=$cid; fi
-    state=$(inspect '{{.State.Status}} {{.RestartCount}} {{.Image}}' "$cid")
-    # Gone between the two reads: Podman removes a container that exits as it starts, so the next read says what became
-    # of it. An empty answer is never taken for a container on another image.
-    if [ -z "$state" ]; then
-      streak=0
-      if [ "$(date +%s)" -ge "$deadline" ]; then
-        if [ -n "$UNIT" ]; then WHY="it stopped as it started ($(last_words))"
-        elif [ -n "$(container)" ]; then WHY="its container could not be inspected ($STORE answered nothing about $cid)"
-        else WHY="its container is gone"; fi
-        return 1
-      fi
-      sleep "$POLL_S"
-      continue
-    fi
-    status=${state%% *}
-    restarts=$(printf '%s' "$state" | cut -d' ' -f2)
-    image=${state##* }
-    if [ "$image" != "$want" ]; then WHY="the server is not running the image it should"; return 1; fi
-    case "$status" in
-      exited | dead) WHY="it stopped as it started ($(last_words))"; return 1 ;;
-    esac
-    if [ "${restarts:-0}" -ge 3 ] 2>/dev/null; then WHY="it kept stopping as it started ($(last_words))"; return 1; fi
-    if [ "$status" = running ] && answers; then streak=$((streak + 1)); else streak=0; fi
-    [ "$streak" -ge 3 ] && break
-    if [ "$(date +%s)" -ge "$deadline" ]; then WHY="it did not answer within $WAIT_S seconds"; return 1; fi
-    sleep "$POLL_S"
-  done
-  if [ -n "$version" ]; then
-    said=$(reported_version)
-    if [ "$said" != "$version" ]; then WHY="it says it is version ${said:-unknown}, not $version"; return 1; fi
-  fi
-}
-# What worked before the update still works: an engine that could start a bot, and Caddy in front.
-wait_whole() {
-  local tries=0
-  if [ "$J_engine" = ready ] && ! engine_ready "$ENGINE_WAIT_S"; then WHY="no engine can start a bot on it, and one could before"; return 1; fi
-  if [ "$J_caddy" = running ]; then
-    until caddy_runs; do
-      tries=$((tries + 1))
-      if [ "$tries" -ge 12 ]; then WHY="Caddy, which serves it to the internet, did not start again"; return 1; fi
-      sleep "$POLL_S"
-    done
-  fi
-}
-
-# The new version did not become healthy. Its own doctor may repair what stopped it (a cut-short save, a lease a killed
-# server left): `zigbot doctor --data --fix` in the server's container while it is up, else, with the server
-# stopped, in a one-off container of the new image. The doctor changes nothing while a server uses the data, copies what
-# it changes into the data folder first, and repairs only what cannot lose data. Succeeds when it repaired something,
-# and the new version is then started once more. A version without the doctor answers a usage error: nothing repaired.
-doctor_repaired() {
-  local out cid
-  say "Running $(new_name)'s doctor on the data before going back…"
-  cid=$(container)
-  if [ -n "$cid" ] && [ "$(inspect '{{.State.Running}}' "$cid")" = true ]; then
-    out=$(compose exec -T "$SERVICE" sh -c "$SERVER_CLI" sh doctor --data --fix --json </dev/null 2>>"$LOG")
+keep_settings() {
+  rm -f .update/env.before .update/env.absent
+  if [ -f .env ]; then
+    (umask 077 && cat .env >.update/env.before) || copy_failed "The settings could not be saved."
+    chmod 600 .update/env.before
   else
-    compose stop "$SERVICE" >>"$LOG" 2>&1
-    out=$(compose run --rm --no-deps -T "$SERVICE" sh -c "$SERVER_CLI" sh doctor --data --fix --json </dev/null 2>>"$LOG")
+    : >.update/env.absent
   fi
-  printf '%s\n' "$out" >>"$LOG"
-  printf '%s\n' "$out" | grep -Eq '"fixed": ?[1-9]' || return 1
-  say "The doctor repaired the data (see $LOG). Starting $(new_name) once more…"
-  # New containers: the one that kept stopping carries its restart count (and Caddy, in a Compose file that runs it in
-  # the server's network, must join the new one's).
-  compose up -d --no-build --force-recreate >>"$LOG" 2>&1
+  logged "$runtime" tag "$j_previous_id" "$KEEP_TAG"
 }
 
-finish() {
-  cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
-  rm -f "$JOURNAL"
-  say "Updated from $(old_name) to $(new_name)."
-  if old_repository_layout; then
-    say "Note: this docker-compose.yml runs Caddy in the server's network, so HTTPS goes down whenever the server restarts without Caddy (a crash, docker compose restart). git pull brings the current one, then: docker compose up -d"
-  fi
-  say "The data from before the update is kept in the $STORE volume $J_backup until the next update."
-  say "To go back to it: ./update.sh --rollback"
+# A run by the app removes only copies the app made, and keeps the one before this; a person's run removes them all.
+drop_older_copies() {
+  local filters names name
+  filters=(--filter label=com.zynai.role=update-backup --filter "label=com.zynai.data=$j_data")
+  [ "$by_runner" != 1 ] || filters+=(--filter label=com.zynai.by=runner)
+  # Oldest first by the time in the name, whatever the project before it.
+  names=$("$runtime" volume ls -q "${filters[@]}" 2>/dev/null | grep -vxF "$j_backup" |
+    awk '{ when = $0; sub(/^.*_data-before-update-/, "", when); print when, $0 }' | sort | awk '{ print $2 }')
+  [ "$by_runner" != 1 ] || names=$(printf '%s\n' "$names" | sed '$d')
+  for name in $names; do logged "$runtime" volume rm "$name"; done
 }
 
-# Puts back the settings, the data and the image from before the update, then says what happened and exits. The journal
-# stays until the data is back, so a rollback that could not finish is tried again, never forgotten.
-roll_back() { # why, exit code when the old version is back
-  local why=$1 code=$2 helper_image=$J_previous_id back=no
+# ---- rolling back ----------------------------------------------------------------------------------------------------
+
+restore_settings() {
+  if [ -f .update/env.absent ]; then
+    rm -f .env
+  elif [ -f .update/env.before ]; then
+    # Over a copy of the present file, so its mode and owner stay.
+    if [ -f .env ]; then cp -p .env .env.update.tmp; else (umask 077 && : >.env.update.tmp); fi
+    cat .update/env.before >.env.update.tmp && mv -f .env.update.tmp .env
+  fi
+}
+
+keep_bots_inside() {
+  if sandboxed && ! has_sandbox "$j_previous_id"; then
+    drop_box_file
+    say "$(old_name) has no bots' sandbox, so its bots run beside the server, as before. Run the installer again after updating to a version with the sandbox."
+  fi
+}
+
+# A moving tag would bring the failed version back at the next start.
+pin_previous() {
+  local image tag release='^v?[0-9]+\.[0-9]+\.[0-9]+$'
+  [[ $j_previous == "$REPOSITORY@sha256:"* ]] || return 0
+  image=$(pinned_image)
+  [[ $image != *@* ]] || return 0
+  tag=${image##*/}
+  if [[ $tag == *:* ]]; then tag=${tag##*:}; else tag=''; fi
+  [[ $tag =~ $release ]] || set_image "$j_previous"
+}
+
+start_previous() {
+  local current
+  logged start_server
+  current=$(server_id)
+  [ -z "$current" ] || [ "$(inspect_container '{{.Image}}' "$current")" = "$j_previous_id" ] || {
+    logged "$runtime" tag "$j_previous_id" "$KEEP_TAG"
+    set_image "$KEEP_TAG"
+    logged start_server
+  }
+}
+
+settle_previous() {
+  restore_settings
+  keep_bots_inside
+  pin_previous
+  start_previous
+}
+
+# roll_back REASON EXIT_CODE
+roll_back() {
   trap '' INT TERM
   phase rollback
-  say "$why"
-  say "Putting back the version and the data from before the update…"
-  if ! stop_server; then
-    say "The server could not be stopped (see $LOG), so its data was left as it is. The update's journal is kept: run ./update.sh --rollback again once $STOP_HINT works."
+  [ -z "$1" ] || say "$1"
+  say "Putting back the version and the data from before the update..."
+  if ! stop_and_check; then
+    say "The server could not be stopped (see .update/update.log), so nothing was put back. Run ./update.sh --rollback again once '$(stop_command)' works."
     exit 2
   fi
-  if ! docker volume inspect "$J_backup" >/dev/null 2>&1; then
-    restore_env
-    drop_sandbox_settings
-    pin_previous
-    compose up -d --no-build >>"$LOG" 2>&1
-    rm -f "$JOURNAL" "$LAST"
-    say "The copy of the data from before the update ($J_backup) is missing, so the data was left as it is. The server runs $(old_name) again."
+  if ! "$runtime" volume inspect "$j_backup" >/dev/null 2>&1; then
+    settle_previous
+    journal_drop
+    rm -f .update/last
+    say "The copy of the data ($j_backup) is missing, so the data was left as it is; $(old_name) runs again."
     exit 2
   fi
-  # The settings go back with the data, never before it: an old version is not started on data a newer one left.
-  if ! put_back "$J_backup" "$J_data" "$helper_image" >>"$LOG" 2>&1; then
-    say "The data could not be put back from the $STORE volume $J_backup (see $LOG). Neither was changed: the data is as $(new_name) left it, and the volume still holds the copy. The server is stopped."
-    say "Once the cause is fixed (often disk space), ./update.sh --rollback tries again. To run the server on the data as it is instead: $START_HINT (that starts $(new_name) again)."
+  if ! logged run_helper -v "$j_backup:/from:ro" -v "$j_data:/to" "$j_previous_id" -c "$RESTORE"; then
+    say "The data could not be put back. Neither the data nor its copy was changed: the data is as the new version left it, the volume $j_backup still holds the copy, and the server stays stopped."
+    say "Once the cause (often a full disk) is fixed, ./update.sh --rollback tries again. To start the server with the data as it is: $(start_command)"
     exit 2
   fi
-  restore_env
-  drop_sandbox_settings
-  pin_previous
-  compose up -d --no-build >>"$LOG" 2>&1
-  if [ "$(inspect '{{.Image}}' "$(container)")" != "$J_previous_id" ]; then
-    # .env named a tag that has moved since: the image kept aside at the swap is the one that ran.
-    docker tag "$J_previous_id" "$KEEP_TAG" >/dev/null 2>&1
-    pin_image "$KEEP_TAG"
-    compose up -d --no-build >>"$LOG" 2>&1
+  settle_previous
+  if await_healthy "$j_previous_id" '' "$wait_s"; then
+    journal_drop
+    rm -f .update/last
+    say "Your server runs $(old_name) again, with its data as it was before the update."
+    exit "$2"
   fi
-  if wait_healthy "$J_previous_id"; then back=yes; fi
-  rm -f "$JOURNAL" "$LAST"
-  if [ "$back" = no ]; then
-    say "$(old_name) and its data are back, but it did not become healthy either ($WHY). See: $LOGS_HINT"
-    exit 2
-  fi
-  say "Your server runs $(old_name) again, with its data as it was before the update."
-  exit "$code"
+  journal_drop
+  rm -f .update/last
+  say "The old version and the data are back, but it did not become healthy either ($why). See: $(log_command)"
+  exit 2
 }
 
-# An update an earlier run left in its swap, wait or rollback step. Kept when its new version is healthy; otherwise
-# nothing happens to the data until someone who can see what it costs says so.
-earlier_update() {
-  local answer wait=60
-  [ "$WAIT_S" -lt 60 ] 2>/dev/null && wait=$WAIT_S
-  if [ "$J_phase" != rollback ] && [ "$MODE" != rollback ] && WAIT_S=$wait wait_healthy "$J_target_id" "$J_version" && wait_whole; then
-    say "The last update was interrupted after the new version had started, and it is healthy."
-    finish
-    return 0
-  fi
-  if [ "$J_phase" = rollback ]; then
-    say "An earlier update to $(new_name) was being undone, and putting its data back did not finish."
-  elif [ "$MODE" = rollback ]; then
-    say "An earlier update to $(new_name), started ${J_started:-earlier}, did not finish."
-  else
-    say "An earlier update to $(new_name), started ${J_started:-earlier}, did not finish, and $(new_name) is not healthy now ($WHY)."
-  fi
-  say "Going back puts $(old_name) and the data as it was at ${J_started:-that update} back, from the $STORE volume $J_backup. Everything made on this server since then (chats, files, settings) is lost."
-  if [ "$MODE" = rollback ] && [ "$ASSUME_YES" = yes ]; then
-    answer=yes
-  elif [ "$MODE" = rollback ]; then
-    answer=$(ask "Type yes to go back: ")
-  else
-    answer=$(ask "Type yes to go back, or keep to leave the server as it is and forget that update: ")
-  fi
-  case "$MODE:$answer" in
-    rollback:yes) roll_back "Going back, as asked." 0 ;;
-    update:yes) roll_back "Going back, as asked." 1 ;;
-    update:keep)
-      cp "$JOURNAL" "$LAST.tmp" && mv "$LAST.tmp" "$LAST"
-      rm -f "$JOURNAL"
-      say "Left as it is. The copy from before that update stays in the $STORE volume $J_backup; ./update.sh --rollback puts it back."
-      ;;
-    *) refuse "Nothing was changed. The unfinished update stays recorded in $JOURNAL, and the next ./update.sh asks again." ;;
-  esac
+# ---- an earlier run that did not finish -------------------------------------------------------------------------------
+
+answer=''
+
+ask() {
+  say "$1"
+  answer=''
+  IFS= read -r answer <&3 || true
+  [ -t 3 ] || printf '\n' 2>/dev/null
 }
 
-# Finishes or undoes an update that was cut short. `signal`: this run was interrupted; otherwise an earlier one was.
+# recover signal|earlier: handles the journal in the j_ variables.
 recover() {
-  local how=${1:-}
-  read_record "$JOURNAL" || return 0
-  case "$J_phase" in
+  local limit
+  case $j_phase in
     pull)
-      # Only this update's own, new copy is removed; the copy from the update before is never touched here.
-      [ -n "$J_backup" ] && docker volume rm -f "$J_backup" >/dev/null 2>&1
-      rm -f "$JOURNAL"
-      [ -n "$how" ] && say "Stopped before anything was changed."
+      remove_backup
+      journal_drop
+      [ "$1" != signal ] || say "Stopped before anything was changed."
       ;;
     backup)
-      docker volume rm -f "$J_backup" >/dev/null 2>&1
-      [ "$J_running" = yes ] && compose up -d --no-build >>"$LOG" 2>&1
-      rm -f "$JOURNAL"
-      say "The update stopped while it copied the data aside. Nothing was changed, and the server was started again."
+      remove_backup
+      resume_server
+      journal_drop
+      say "The update stopped while the data was being copied. Nothing was changed, and the server was started again."
       ;;
     swap | wait | rollback)
-      if [ -n "$how" ]; then roll_back "The update to $(new_name) was interrupted." 1; fi
-      earlier_update
+      [ "$1" != signal ] || roll_back '' 1
+      limit=$wait_s
+      [ "$limit" -le 60 ] || limit=60
+      why=''
+      if [ "$j_phase" != rollback ] && [ -z "$opt_rollback" ] &&
+        await_healthy "$j_target_id" "$j_version" "$limit" && await_whole "$limit"; then
+        say "An interrupted update left $(new_name) running and healthy."
+        journal_finish
+        return 0
+      fi
+      ask_about_update
       ;;
-    *) rm -f "$JOURNAL" ;;
+    *) journal_drop ;;
   esac
 }
-# Ctrl-C undoes only what this run started. While it looks at or asks about an earlier run's update, nothing changes.
-THIS_RUN=no
+
+ask_about_update() {
+  if [ "$j_phase" = rollback ]; then
+    say "Putting back the data from before the update to $(new_name), started $j_started, was not finished."
+  else
+    say "The update to $(new_name), started $j_started, did not finish.${why:+ The new version is not healthy: $why.}"
+  fi
+  say "Going back puts $(old_name) and the data as they were when that update started back from the volume $j_backup. Everything made on the server since then (chats, files, settings) is LOST."
+  if [ -n "$opt_rollback" ]; then
+    if [ -n "$opt_yes" ]; then answer=yes; else ask "Type yes to go back."; fi
+    [ "$answer" != yes ] || roll_back '' 0
+  else
+    ask "Type yes to go back, or keep to leave the server as it is and forget that update."
+    [ "$answer" != yes ] || roll_back '' 1
+    if [ "$answer" = keep ]; then
+      journal_finish
+      say "Left as it is. The copy stays in $j_backup for ./update.sh --rollback."
+      return 0
+    fi
+  fi
+  say "Nothing was changed; the next run asks again."
+  exit 4
+}
+
 interrupted() {
   trap '' INT TERM
-  say ""
   say "Interrupted."
-  if [ "$THIS_RUN" = yes ]; then recover signal; else say "Nothing was changed."; fi
+  if [ -n "$own_journal" ]; then recover signal; else say "Nothing was changed."; fi
   exit 130
 }
 
-# The image and version a plain run takes: the stable channel's, or the newest release before any is stable. Sets
-# CHANNEL, J_target and J_version, or refuses.
-resolve_target() {
-  CHANNEL=""
-  if [ -n "$WANT_IMAGE" ]; then
-    J_target=$WANT_IMAGE
-  elif [ -n "$WANT_VERSION" ]; then
-    J_target="$REPO:v$WANT_VERSION"
-    J_version=$WANT_VERSION
-  else
-    fetch "$STABLE_URL"
-    case $? in
-      0)
-        CHANNEL=stable
-        J_target=$(printf '%s' "$BODY" | json_top image)
-        J_version=$(printf '%s' "$BODY" | json_top version)
-        printf '%s' "$J_target" | grep -Eq "$PINNED" && is_version "$J_version" || refuse "The stable channel names no image this script accepts. Nothing was changed."
-        ;;
-      1)
-        # No version has been made stable yet: the newest release, as the server's own update check says then.
-        fetch "$NEWEST_URL" || refuse "Could not find the newest release ($NEWEST_URL). Nothing was changed. To name a version yourself: ./update.sh --version X.Y.Z"
-        J_version=$(printf '%s' "$BODY" | json_top tag_name)
-        J_version=${J_version#v}
-        is_version "$J_version" || refuse "The newest release names no version this script accepts. Nothing was changed."
-        CHANNEL=newest
-        J_target="$REPO:v$J_version"
-        ;;
-      *) refuse "Could not read the stable channel ($STABLE_URL). Nothing was changed. To name a version yourself: ./update.sh --version X.Y.Z" ;;
-    esac
+earlier_run() {
+  [ -f .update/journal ] || return 0
+  journal_read .update/journal
+  recover earlier
+}
+
+# ---- the three jobs ---------------------------------------------------------------------------------------------------
+
+rollback_last() {
+  [ -f .update/last ] || refuse "There is no earlier update to go back from. Nothing was changed."
+  journal_read .update/last
+  [ -n "$j_previous_id" ] && [ -n "$j_backup" ] || refuse "The record of the last update cannot be read. Nothing was changed."
+  if [ -z "$opt_yes" ]; then
+    say "This puts back $(old_name) and the data from the copy taken at $j_started."
+    ask "Everything made since then (chats, files, settings) is lost. Type yes to go on."
+    [ "$answer" = yes ] || refuse "Nothing was changed."
+  fi
+  own_journal=1
+  roll_back '' 0
+}
+
+pull_target() {
+  local digest
+  say "Downloading $target..."
+  if ! logged "$runtime" pull -q "$target" && [ -z "$(image_id "$target")" ]; then
+    journal_drop
+    refuse "$target could not be downloaded (see .update/update.log). Nothing was changed."
+  fi
+  j_target_id=$(image_id "$target")
+  if [ -z "$j_target_id" ]; then
+    journal_drop
+    refuse "$target could not be read after the download. Nothing was changed."
+  fi
+  if [[ $target != *@sha256:* ]]; then
+    digest=$(published_ref "$j_target_id")
+    [ -z "$digest" ] || target=$digest
+  fi
+  j_target=$target
+  [ -n "$j_version" ] || j_version=$(label_version "$j_target_id")
+}
+
+guard_target() {
+  local reason again=''
+  if [ "$j_target_id" = "$j_previous_id" ]; then
+    journal_drop
+    say "The server already runs $(new_name). Nothing to do."
+    exit 0
+  fi
+  if sandboxed && ! has_sandbox "$j_target_id"; then
+    journal_drop
+    refuse "$target has no bots' sandbox, and this server's bots run in one: it would run every bot unconfined. Nothing was changed. To move to it anyway, first turn the sandbox off by running the installer with --no-sandbox."
+  fi
+  if [ -z "$opt_allow_older" ] && reason=$(older_reason "$j_version" "$running_version" "$j_previous_version"); then
+    journal_drop
+    [ -z "$opt_version" ] || again=" --version $opt_version"
+    [ -z "$opt_image" ] || again=" --image $opt_image"
+    say "$reason"
+    say "Nothing was changed. To go ahead anyway, with the data copied first: ./update.sh --allow-older$again"
+    exit 5
+  fi
+  if [ "$runtime" = docker ] &&
+    ! ZYNAI_IMAGE=$target docker compose config 2>/dev/null | tr -d "\"'" | awk -v ref="$target" '$1 == "image:" && $2 == ref { found = 1 } END { exit !found }'; then
+    journal_drop
+    refuse "The Compose file does not take the server's image from ZYNAI_IMAGE; get the current one (git pull, or run the installer again). Nothing was changed."
   fi
 }
 
-usage() {
-  sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
-  exit "${1:-0}"
+swap_versions() {
+  local current
+  phase swap
+  rm -f .update/last
+  drop_older_copies
+  say "Starting $(new_name)..."
+  set_image "$target" || roll_back "The new version could not be written to .env." 1
+  if ! logged start_server; then
+    current=$(server_id)
+    [ -n "$current" ] && [ "$(inspect_container '{{.Image}}' "$current")" = "$j_target_id" ] ||
+      roll_back "The update to $(new_name) did not work: it did not start." 1
+  fi
+  phase wait
+  say "Waiting for it to answer and to be able to start bots..."
+  if ! await_new; then
+    { doctor_repair && await_new; } || roll_back "The update to $(new_name) did not work: $why." 1
+  fi
 }
 
-MODE=update WANT_VERSION="" WANT_IMAGE="" ASSUME_YES=no REPLACE_BUILD=no ALLOW_OLDER=no
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --version) [ $# -ge 2 ] || usage 4; WANT_VERSION=${2#v}; shift ;;
-    --image) [ $# -ge 2 ] || usage 4; WANT_IMAGE=$2; shift ;;
-    --dir) [ $# -ge 2 ] || usage 4; shift ;;
-    --check) MODE=check ;;
-    --rollback) MODE=rollback ;;
-    --yes | -y) ASSUME_YES=yes ;;
-    --replace-local-build) REPLACE_BUILD=yes ;;
-    --allow-older) ALLOW_OLDER=yes ;;
-    --print-target) MODE=target ;;
-    -h | --help) usage 0 ;;
-    *) printf 'Unknown option: %s\n\n' "$1"; usage 4 ;;
-  esac
-  shift
-done
-if [ -n "$WANT_VERSION" ] && ! is_version "$WANT_VERSION"; then refuse "--version takes a released version such as 0.1.151."; fi
-
-# update-runner.sh asks what a plain run would take before it runs one: "image version", nothing changed.
-if [ "$MODE" = target ]; then
+update() {
+  inspect_server
+  find_running_version
   resolve_target
-  printf '%s %s\n' "$J_target" "$J_version"
-  exit 0
-fi
+  [ "$channel" != newest ] || say "No version has been made stable yet, so this takes the newest release."
+  [ -n "$j_previous" ] || [ -n "$opt_replace_local" ] ||
+    refuse "This server's image was built here. To stay on it, run docker compose up -d --build; to move to a published version, add --replace-local-build. Nothing was changed."
+  j_version=$target_version
+  j_target=$target
+  j_backup=$(new_backup_name)
+  own_journal=1
+  phase pull
+  pull_target
+  guard_target
+  create_backup
+  if [ "$j_running" = yes ] && engine_ready; then j_engine=ready; else j_engine=unknown; fi
+  if [ "$runtime" = docker ] && caddy_running; then j_caddy=running; else j_caddy=stopped; fi
+  j_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  copy_data
+  keep_settings
+  swap_versions
+  journal_finish
+  say "Updated from $(old_name) to $(new_name)."
+  say "The data from before is kept in the $runtime_name volume $j_backup until the next update."
+  say "To go back to it: ./update.sh --rollback"
+}
 
-if [ -n "$UNIT" ]; then
-  # Root has Podman images and services of its own, not this user's.
-  [ "$(id -u)" != 0 ] || refuse "This is a Podman install of your own user: run it as that user, without sudo."
-  if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
-    XDG_RUNTIME_DIR="/run/user/$(id -u)"
-    export XDG_RUNTIME_DIR
+main() {
+  # A dropped SSH session or a dead pipe must not stop an update halfway; update.log keeps what was printed.
+  trap '' HUP PIPE
+  # Answers come from the original standard input; no command this starts may read it.
+  { exec 3<&0; } 2>/dev/null || exec 3</dev/null
+  exec </dev/null
+  parse_args "$@"
+  # The image to run is only ever read from the install's .env.
+  unset ZYNAI_IMAGE
+  poll_s=$(seconds_setting UPDATE_POLL_S "$poll_s")
+  wait_s=$(seconds_setting UPDATE_WAIT_S "$wait_s")
+  engine_wait_s=$(seconds_setting UPDATE_ENGINE_WAIT_S "$engine_wait_s")
+  by_runner=0
+  [ "$(setting UPDATE_BY_RUNNER)" != 1 ] || by_runner=1
+  enter_install
+  [ "$by_runner" != 1 ] || refuse_links
+  detect_runtime
+  journal_clear
+  if [ -n "$opt_print" ]; then
+    resolve_target
+    printf '%s %s\n' "$target" "$target_version"
+    exit 0
   fi
-  command -v podman >/dev/null 2>&1 || refuse "This needs Podman (podman version)."
-  systemctl --user show-environment >/dev/null 2>&1 || refuse "systemd for your user is not reachable (systemctl --user). Log in to this machine directly or over SSH, then run this again."
-  [ -f "$UNIT" ] || refuse "The service's unit $UNIT is gone. Run the Podman installer again, then this."
-  if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)" = no ]; then
-    say "Note: your user may not run services while logged out (linger is off), so the server stops when you log out and does not start at boot. Once, as an administrator: sudo loginctl enable-linger $(id -un)"
+  requirements
+  choose_service
+  if [ -n "$opt_check" ]; then
+    inspect_server
+    find_running_version
+    resolve_target
+    report
+    exit 0
   fi
-else
-docker compose version >/dev/null 2>&1 || refuse "This needs Docker with the Compose plugin (docker compose version)."
-[ -f docker-compose.yml ] || [ -f compose.yaml ] || [ -n "${COMPOSE_FILE:-}" ] || refuse "There is no docker-compose.yml or compose.yaml in $DIR. Name the install's folder: ./update.sh --dir PATH"
-fi
-
-if [ "$MODE" != check ]; then
   take_lock
   trap interrupted INT TERM
-  if [ "$BY_RUNNER" != 1 ]; then
-    for state in $RUNNER_STATES; do
-      if grep -qx "dir=$DIR" "$state/status/runner" 2>/dev/null; then rm -f "$state/blocked" 2>/dev/null; fi
-    done
-  fi
-  recover
-fi
-
-if [ "$MODE" = rollback ]; then
-  read_record "$LAST" || refuse "There is no earlier update to go back from."
-  if [ "$ASSUME_YES" != yes ]; then
-    say "This puts back $(old_name) and the data as it was before the last update${J_started:+ (taken $J_started)}."
-    [ "$(ask "Everything made since then (chats, files, settings) is lost. Type yes to go on: ")" = yes ] || refuse "Nothing was changed."
-  fi
-  roll_back "Going back, as asked." 0
-fi
-
-# A fresh record for this update: nothing of a journal read above carries over.
-J_phase="" J_target="" J_target_id="" J_version="" J_engine="" J_caddy="" J_started=""
-CID=$(container)
-if [ -z "$CID" ] && [ -n "$UNIT" ]; then refuse "The server is not running. Start it first: systemctl --user start $SERVER_UNIT"; fi
-[ -n "$CID" ] || refuse "This install has no server yet. Start it once first: docker compose up -d"
-J_previous_id=$(inspect '{{.Image}}' "$CID")
-J_previous=$(published_ref "$J_previous_id")
-J_previous_version=$(image_version "$J_previous_id")
-J_data=$(inspect '{{range .Mounts}}{{if eq .Destination "/data"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{end}}{{end}}' "$CID")
-J_project=$(inspect '{{index .Config.Labels "com.docker.compose.project"}}' "$CID")
-[ -z "$UNIT" ] || J_project=$SERVER_UNIT
-[ -n "$J_data" ] || refuse "The server's container has no /data volume, so its data cannot be copied aside. Nothing was changed."
-if [ "$(inspect '{{.State.Running}}' "$CID")" = true ]; then J_running=yes; else J_running=no; fi
-# The version the server says it is decides what counts as older: a build of main (`latest`) is labelled with the
-# branch, not a version, and says the version of the release it was built after.
-RUNNING_VERSION=""
-[ "$J_running" = yes ] && RUNNING_VERSION=$(reported_version)
-if [ "$BY_RUNNER" = 1 ]; then
-  # SECURITY: a server that says it is older than its image would be "updated" down onto data a newer version wrote.
-  if [ -n "$RUNNING_VERSION" ] && [ "$RUNNING_VERSION" != "$J_previous_version" ]; then
-    refuse "The server says it is version $RUNNING_VERSION, but its image is ${J_previous_version:-not a released version}. An update asked for from the app goes by the image alone, so nothing was changed. To update anyway, run ./update.sh here."
-  fi
-  RUNNING_VERSION=$J_previous_version
-fi
-is_version "$RUNNING_VERSION" || RUNNING_VERSION=$J_previous_version
-
-resolve_target
-# Why the version asked for may not replace the one running without --allow-older, or nothing.
-older_reason() {
-  if [ -z "$J_version" ]; then
-    printf '%s' "$J_target names no released version, so this cannot tell whether it is older than the version running."
-  elif [ -z "$RUNNING_VERSION" ]; then
-    printf '%s' "This cannot tell which version the server runs (it does not answer, and its image names no released version), so it cannot tell whether $J_version is older."
-  elif older_than "$J_version" "$RUNNING_VERSION"; then
-    printf '%s' "This server runs $RUNNING_VERSION, which is newer than $J_version. An older version may not read what a newer one wrote."
-  elif [ "$J_version" = "$RUNNING_VERSION" ] && [ -z "$J_previous_version" ]; then
-    printf '%s' "This server runs a build of main that says $RUNNING_VERSION, and may hold changes made after $J_version was released. It moves to stable by itself once a version newer than $RUNNING_VERSION is stable."
-  fi
+  [ "$by_runner" = 1 ] || unblock_button
+  earlier_run
+  if [ -n "$opt_rollback" ]; then rollback_last; else update; fi
+  exit 0
 }
 
-if [ "$MODE" = check ]; then
-  [ -n "$J_version" ] || J_version=$(image_version "$J_target")
-  if [ -n "$RUNNING_VERSION" ] && [ "$RUNNING_VERSION" != "$J_previous_version" ]; then printf '%s\n' "This server runs $(old_name), which says it is $RUNNING_VERSION."
-  else printf '%s\n' "This server runs $(old_name)."; fi
-  [ "$CHANNEL" = newest ] && printf '%s\n' "No version has been made stable yet, so ./update.sh takes the newest release, $J_version."
-  [ -f "$JOURNAL" ] && printf '%s\n' "An earlier update did not finish. ./update.sh first says what it would cost to go back, and asks."
-  if [ -n "$J_previous" ] && [ "$J_previous" = "$J_target" ]; then printf '%s\n' "That is the version asked for. Nothing to do."
-  elif [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then printf '%s\n' "$(older_reason)" "./update.sh would change nothing without --allow-older."
-  else printf '%s\n' "./update.sh would update it to $(new_name)."; fi
-  if old_installer_layout; then printf '%s\n' "It would also move Caddy to its own container: in the server's network, HTTPS goes down whenever the server restarts without it."
-  elif old_repository_layout; then printf '%s\n' "This docker-compose.yml runs Caddy in the server's network, where HTTPS goes down whenever the server restarts without it: git pull brings the current one."; fi
-  exit 0
-fi
-
-if [ -z "$J_previous" ] && [ "$REPLACE_BUILD" != yes ]; then
-  refuse "This server runs an image built on this machine (docker compose up --build), with whatever ENGINES you baked into it. To stay on your own build: git pull && docker compose up -d --build. To move to the published image instead: ./update.sh --replace-local-build"
-fi
-
-J_backup=$(new_backup_name)
-# Gives up before anything was changed: this update's journal and its own, new copy go; nothing else does.
-BACKUP_MADE=no
-abandon() {
-  [ "$BACKUP_MADE" = yes ] && docker volume rm -f "$J_backup" >/dev/null 2>&1
-  rm -f "$JOURNAL"
-}
-THIS_RUN=yes
-phase pull
-[ "$CHANNEL" = newest ] && say "No version has been made stable yet, so this takes the newest release, $J_version."
-say "Downloading $(new_name)…"
-if ! docker pull -q "$J_target" >>"$LOG" 2>&1 && [ -z "$(image_id "$J_target")" ]; then
-  abandon
-  refuse "Could not download $J_target (see $LOG). Nothing was changed."
-fi
-J_target_id=$(image_id "$J_target")
-case "$J_target" in
-  *@sha256:*) ;;
-  *) PUBLISHED=$(published_ref "$J_target_id"); [ -n "$PUBLISHED" ] && J_target=$PUBLISHED ;;
-esac
-[ -n "$J_version" ] || J_version=$(image_version "$J_target_id")
-
-if [ "$J_target_id" = "$J_previous_id" ]; then
-  abandon
-  say "This server already runs $(new_name). Nothing to do."
-  exit 0
-fi
-# SECURITY: an image without the sandbox ignores ZIGBOT_BOT_BOX=required, and under compose.box.yaml's profiles (made for the
-# sandbox, so looser than Docker's own) it would run every bot unconfined. --allow-older does not lift this.
-if install_has_sandbox && ! image_has_sandbox "$J_target_id"; then
-  abandon
-  refuse "This install runs its bots in the sandbox, and $(new_name) has none, so it would run them without it. Nothing was changed. To move to it anyway, first take the sandbox away: run the install command again with --no-sandbox (only on a server you alone sign in to), then run this again."
-fi
-if [ "$ALLOW_OLDER" != yes ] && [ -n "$(older_reason)" ]; then
-  abandon
-  say "$(older_reason)"
-  say "Nothing was changed. To go ahead anyway, with the data copied first: ./update.sh --allow-older${WANT_VERSION:+ --version $WANT_VERSION}${WANT_IMAGE:+ --image $WANT_IMAGE}"
-  exit 5
-fi
-if [ -z "$UNIT" ] && ! ZIGBOT_IMAGE="$J_target" docker compose config 2>/dev/null | grep -qF "image: $J_target"; then
-  abandon
-  refuse "The Compose file in $DIR does not take its image from ZIGBOT_IMAGE. Get the current one (git pull, or run the installer again), then run this again. Nothing was changed."
-fi
-BACKUP_MADE=yes
-if ! make_backup_volume "$J_backup" "$J_previous_id" || ! room_for_copy "$J_data" "$J_backup" "$J_previous_id"; then
-  abandon
-  say "There is not enough free disk for a copy of the data: it needs about ${NEEDED_MB:-?} MB and ${FREE_MB:-?} MB are free. Free some space, then run this again. Nothing was changed."
-  if [ "$BY_RUNNER" = 1 ]; then exit 6; fi
-  exit 4
-fi
-
-J_engine=unknown
-J_caddy=stopped
-if [ "$J_running" = yes ]; then
-  engine_ready && J_engine=ready
-  caddy_runs && J_caddy=running
-fi
-
-J_started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-phase backup
-say "Stopping the server and copying its data aside…"
-copied=no
-if stop_server; then
-  if copy_aside "$J_data" "$J_backup" "$J_previous_id" >>"$LOG" 2>&1; then copied=yes; fi
-  why="Copying the data aside failed, or the copy did not match the data (see $LOG)."
-else
-  why="The server could not be stopped (see $LOG), so its data was not copied."
-fi
-if [ "$copied" != yes ]; then
-  docker volume rm -f "$J_backup" >/dev/null 2>&1
-  [ "$J_running" = yes ] && compose up -d --no-build >>"$LOG" 2>&1
-  rm -f "$JOURNAL"
-  refuse "$why Nothing was changed, and the server was started again."
-fi
-keep_env
-keep_previous_image "$J_previous_id"
-
-phase swap
-# The new copy is checked, and from here on an interruption puts it back: the copy from the update before may go now,
-# and with it the way back to that one.
-rm -f "$LAST"
-drop_older_copies
-say "Starting $(new_name)…"
-if old_installer_layout; then
-  if move_installer_layout; then say "Caddy moves to its own container, so HTTPS stays up whenever the server restarts on its own."
-  else roll_back "The installer's compose.yaml and Caddyfile could not be rewritten (see $LOG)." 1; fi
-fi
-pin_image "$J_target"
-# Where Caddy waits for a healthy server (a Compose file from before Caddy had its own container), `up` itself waits,
-# and fails when the new version never gets there; the wait below then says why. The current files start Caddy with
-# the server, so `up` returns at once and the wait below is the only one.
-if ! compose up -d --no-build >>"$LOG" 2>&1 && [ "$(inspect '{{.Image}}' "$(container)")" != "$J_target_id" ]; then
-  roll_back "$STORE could not start $(new_name) (see $LOG)." 1
-fi
-
-phase wait
-say "Waiting for it to answer and to be able to start bots…"
-if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then
-  first_why=$WHY
-  if doctor_repaired; then
-    if ! wait_healthy "$J_target_id" "$J_version" || ! wait_whole; then roll_back "The update to $(new_name) did not work: $WHY." 1; fi
-  else
-    roll_back "The update to $(new_name) did not work: $first_why." 1
-  fi
-fi
-finish
+main "$@"

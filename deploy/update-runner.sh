@@ -1,457 +1,561 @@
 #!/bin/sh
-# The Update server button's host side, for a Docker Compose install (the installer's /opt/zigbot or /opt/openmausbot, or
-# the deploy/ folder of a git checkout). A server in a container cannot replace its own image, so it only leaves a file in
-# a folder it was given; systemd sees the file (zigbot-update.path) and runs this, as root, outside every container. This
-# runs root's own copy of update.sh on the install, and writes how that ended where the server reads it.
+# The host side of the app's "Update server" button. A server cannot replace its own image, so it leaves a request
+# file in a folder it was given; systemd sees it and runs this as root, outside every container, which runs root's own
+# copy of update.sh and writes down how that ended.
 #
-#   sudo ./update-runner.sh --install     adds the button to this install, or refreshes it (run it again after git pull)
-#   sudo ./update-runner.sh --remove      takes it away again (your data and update.sh stay)
-#
-# SECURITY: anything that runs as the server's user can leave the request, a bot included where the bots' sandbox is
-# off, so the requester is treated as hostile. The request is a file that exists, and nothing else: this script never
-# reads it, follows it or passes on anything from it. What any request can cause, at most once per stable image:
-#   - root's copy of update.sh, run with ZIGBOT_UPDATE_BY_RUNNER=1: the stable version, only when it is not older than the
-#     running image's own label (never what the server says it runs), a copy of the data first, and the old version
-#     back when the new one is not healthy;
-#   - after a rollback, never that same stable image again on this server until a person runs update.sh or another
-#     stable image is out (STATE/blocked), so a server that fails a version cannot be stopped and copied over and over;
-#   - the runner's own copies of the data are capped at the two newest; a person's own copy is never removed.
-# Runs that stop the server are GAP_S apart; runs with nothing to do are answered from STATE/idle for IDLE_S without
-# asking GitHub or the registry, and any two runs are QUIET_S apart. It cannot choose a version, an image, a URL, a flag
-# or a path, and cannot roll back. Every file this writes is in STATE, root's folder, of which the server's container
-# sees only `request` (its own) and `status` (read-only). In a checkout, the folder's owner decides what root's
-# `docker compose up` starts (the Compose files and .env are theirs), so --install and every run want that owner to be
-# root, able to run Docker already, or trusted at --install, and the folder and those above it closed to anyone else.
+# Security: whoever can write as the server's user (a bot included, where the sandbox is off) can ask. A request is a
+# file that exists and nothing else: it is never read or followed, and nothing from it reaches a command, path, image
+# or version. The most it can cause is root's update.sh for the stable version, never an older one, with a data copy
+# and a way back.
 set -u
-# Every file and folder this makes has its mode set by the write; nothing is left to the caller's umask.
-umask 022
 
-SBIN_DIR=${ZIGBOT_SBIN_DIR:-${OMB_SBIN_DIR:-/usr/local/sbin}}
-SYSTEMD_DIR=${ZIGBOT_SYSTEMD_DIR:-${OMB_SYSTEMD_DIR:-/etc/systemd/system}}
-STATE=${ZIGBOT_UPDATE_STATE_DIR:-${OMB_UPDATE_STATE_DIR:-/var/lib/zigbot-update}}
-POLICY=${ZIGBOT_UPDATE_POLICY:-${OMB_UPDATE_POLICY:-/etc/mausbot/policy.json}}
-GAP_S=${ZIGBOT_RUNNER_GAP_S:-${OMB_RUNNER_GAP_S:-240}}
-QUIET_S=${ZIGBOT_RUNNER_QUIET_S:-${OMB_RUNNER_QUIET_S:-30}}
-IDLE_S=${ZIGBOT_RUNNER_IDLE_S:-${OMB_RUNNER_IDLE_S:-300}}
-UNIT=zigbot-update
-# Never zigbot-update-runner: the Zig Bot connector places its own runner in SBIN_DIR under that name.
-RUNNER=zigbot-update-button
-# What an --install of update-runner.sh up to 0.1.203 placed: --install and --remove take them away.
-LEGACY_UNIT=openmausbot-update
-LEGACY_RUNNER=openmausbot-update-runner
-LEGACY_STATE=/var/lib/openmausbot-update
-INSTALLER_MARK="# Written by Zig Bot's installer (deploy/install.sh)"
-OVERRIDE_MARK="# Written by update-runner.sh --install"
-# Where the server's container finds the two folders; server images up to 0.1.203 look in LEGACY_IN_CONTAINER.
-IN_CONTAINER=/run/zigbot-update
-LEGACY_IN_CONTAINER=/run/omb-update
-REQUESTS="$STATE/request"
-STATUS="$STATE/status"
-UPDATER="$STATE/update.sh"
-BLOCKED="$STATE/blocked"
-IDLE="$STATE/idle"
-TRUST="$STATE/trust"
-VERSION_LABEL=org.opencontainers.image.version
+MARKER="# Written by Zyn AI's installer (deploy/install.sh)"
+OVERRIDE_MARKER="# Written by update-runner.sh --install"
 
-say() { printf '%s\n' "$*"; }
 fail() {
   printf '%s\n' "$*" >&2
   exit 1
 }
 
-DIR=${ZIGBOT_INSTALL_DIR:-${OMB_INSTALL_DIR:-}}
-MODE=run
-USER_IDS=""
-RESTART=yes
-TRUST_OWNER=no
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --install) MODE=install ;;
-    --remove) MODE=remove ;;
-    --dir) [ $# -ge 2 ] || fail "--dir needs a folder."; DIR=$2; shift ;;
-    --user) [ $# -ge 2 ] || fail "--user needs UID:GID."; USER_IDS=$2; shift ;;
-    --no-restart) RESTART=no ;;
-    --trust-folder-owner) TRUST_OWNER=yes ;;
-    -h | --help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) fail "Unknown option: $1" ;;
-  esac
-  shift
-done
-if [ -z "$DIR" ]; then
-  DIR=$(cd "$(dirname "$0")" && pwd)
-  if [ ! -f "$DIR/compose.yaml" ] && [ ! -f "$DIR/docker-compose.yml" ]; then
-    for installed in /opt/zigbot /opt/openmausbot; do
-      if [ -f "$installed/compose.yaml" ]; then DIR=$installed; break; fi
-    done
-  fi
-fi
-case "$DIR" in
-  /*) ;;
-  *) fail "--dir needs a full path, like /opt/zigbot." ;;
-esac
-case "$DIR" in
-  *[!A-Za-z0-9/._-]*) fail "The install's folder may hold only letters, digits, / . _ and -." ;;
-esac
+usage() {
+  cat <<'EOF'
+Usage:
+  sudo sh update-runner.sh --install [--dir PATH] [--user UID:GID] [--no-restart] [--trust-folder-owner]
+  sudo sh update-runner.sh --remove [--dir PATH]
+  -h, --help   show this help
+With no --install or --remove it is the run that systemd starts.
+EOF
+}
 
-# Writes stdin to `target` through a temporary file in STATE, root's folder, never through a path in the install's
-# folder; a target that is a link is refused, never written through.
-place() { # target mode
-  [ ! -L "$1" ] || fail "$1 is a link, so it was left alone."
-  tmp=$(mktemp "$STATE/.place.XXXXXX") || fail "Could not write in $STATE."
-  if ! cat >"$tmp" || ! chmod "$2" "$tmp" || ! mv -f "$tmp" "$1"; then
-    rm -f "$tmp"
-    fail "Could not write $1."
-  fi
+# ZYNAI_<name>, else the second argument.
+setting() { eval "printf '%s' \"\${ZYNAI_$1:-\${2-}}\""; }
+
+seconds_setting() {
+  value=$(setting "$1" "$2")
+  case $value in '' | *[!0-9]*) value=$2 ;; esac
+  printf '%s' "$value"
 }
-write_status() { # file, then key=value lines
-  file=$1
-  shift
-  printf '%s\n' "$@" | place "$STATUS/$file" 644
+
+# True when every character of $1 is in the bracket set $2.
+only() {
+  case $1 in
+    *[!$2]*) return 1 ;;
+  esac
 }
-status_value() { sed -n "s/^$2=//p" "$STATUS/$1" 2>/dev/null | head -n 1; }
-state_value() { sed -n "s/^$2=//p" "$STATE/$1" 2>/dev/null | head -n 1; }
-number() { case "$1" in '' | *[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
-held() { grep -Eq '"updates"[[:space:]]*:[[:space:]]*"hold"' "$POLICY" 2>/dev/null; }
-held_word() { if held; then echo yes; else echo no; fi; }
-# The server's service in the install's Compose files: zigbot, or omb in files from before.
-server_service() {
-  if (cd "$DIR" && docker compose config --services) 2>/dev/null | grep -qx zigbot; then echo zigbot; else echo omb; fi
+
+# ---- settings --------------------------------------------------------------------------------------------------------
+
+load_settings() {
+  sbin=$(setting SBIN_DIR /usr/local/sbin)
+  systemd_dir=$(setting SYSTEMD_DIR /etc/systemd/system)
+  state=$(setting UPDATE_STATE_DIR /var/lib/zynai-update)
+  state=${state%/}
+  case $state in
+    /?*) ;;
+    *) fail "The runner's state folder must be an absolute path below /." ;;
+  esac
+  status=$state/status
+  requests=$state/request
+  policy=$(setting UPDATE_POLICY /etc/zynai/policy.json)
+  gap_s=$(seconds_setting RUNNER_GAP_S 240)
+  quiet_s=$(seconds_setting RUNNER_QUIET_S 30)
+  idle_s=$(seconds_setting RUNNER_IDLE_S 300)
 }
-server_container() { (cd "$DIR" && docker compose ps -aq "$(server_service)") 2>/dev/null | head -n 1; }
-# The server's container, and when it started: unchanged across a run, the run stopped nothing. A server that restarts by
-# itself during a run makes that run count as one that did.
-server_mark() {
-  cid=$(server_container)
-  [ -z "$cid" ] || docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$cid" 2>/dev/null
-}
-server_image() {
-  cid=$(server_container)
-  [ -z "$cid" ] || docker inspect -f '{{.Image}}' "$cid" 2>/dev/null
-}
-# yes when the running image is labelled with a released version (a build of main is labelled with its branch).
-released() {
-  image=$(server_image)
-  label=$( [ -z "$image" ] || docker image inspect -f "{{index .Config.Labels \"$VERSION_LABEL\"}}" "$image" 2>/dev/null)
-  if printf '%s' "$label" | grep -Eqx 'v?[0-9]+\.[0-9]+\.[0-9]+'; then echo yes; else echo no; fi
-}
-write_runner() { write_status runner "layout=$1" "dir=$DIR" "service=$(server_service)" "held=$(held_word)" "release=$(released)"; }
-# The install's update.sh, when it is a file and root's copy is the same; a checkout's after a git pull is newer.
-# A file swapped for a pipe after the check would hold cmp for ever, and with it this oneshot: it gets ten seconds.
-same_updater() {
-  [ -f "$DIR/update.sh" ] && [ ! -L "$DIR/update.sh" ] || return 1
-  if command -v timeout >/dev/null 2>&1; then timeout 10 cmp -s "$DIR/update.sh" "$UPDATER"; else cmp -s "$DIR/update.sh" "$UPDATER"; fi
-}
-owner_of() { stat -L -c %u "$1" 2>/dev/null || stat -L -f %u "$1" 2>/dev/null; }
-mode_of() { # the permission bits, sticky included, as a number
-  m=$(stat -L -c %a "$1" 2>/dev/null) || m=$(stat -L -f %p "$1" 2>/dev/null | sed 's/.*\(....\)$/\1/')
-  printf '%d' "0$m"
-}
-stat_of() { stat -L -c "$1" "$3" 2>/dev/null || stat -L -f "$2" "$3" 2>/dev/null; }
-# "user:group mode" of a folder, as the refusal names it.
-folder_line() { printf '%s %o' "$(stat_of '%U:%G' '%Su:%Sg' "$1")" "$(mode_of "$1")"; }
-# A group whose only member is the folder's owner, of the owner's own name: the private group Ubuntu and Fedora give each
-# user, which their umask 002 makes every new folder writable by.
-private_group() {
-  user=$(stat_of %U %Su "$1")
-  # GNU stat says UNKNOWN for an id with no name: two of those are not one user's group.
-  [ -n "$user" ] && [ "$user" != UNKNOWN ] && [ "$user" = "$(stat_of %G %Sg "$1")" ] || return 1
-  entry=$(getent group "$user" 2>/dev/null) && [ -n "$entry" ] || return 1
-  members=$(printf '%s' "$entry" | cut -d: -f4)
-  [ -z "$members" ] || [ "$members" = "$user" ] || return 1
-  # Nor when anyone else has it as their own group, or the users cannot be listed to tell.
-  users=$(getent passwd 2>/dev/null) && [ -n "$users" ] || return 1
-  [ -z "$(printf '%s\n' "$users" | awk -F: -v gid="$(printf '%s' "$entry" | cut -d: -f3)" -v user="$user" '$4 == gid && $1 != user')" ]
-}
-# True when someone besides root and the folder's owner may change it: writable by all without the sticky bit, or by a
-# group other than root's or the owner's private one.
-open_to_others() {
-  mode=$(mode_of "$1")
-  [ $((mode & 512)) = 0 ] || return 1
-  [ $((mode & 2)) = 0 ] || return 0
-  [ $((mode & 16)) != 0 ] || return 1
-  [ "$(stat_of %g %g "$1")" != 0 ] || return 1
-  ! private_group "$1"
-}
-# SECURITY: in a checkout the folder's owner can change what root runs here (its Compose files and .env decide what
-# `docker compose up` starts), and so can whoever may change the folder or rename one above it. Prints the problem and the
-# folder it is in, as "owner|writable PATH user:group mode": `owner` when the owner is neither root, nor in the docker
-# group, nor trusted at --install; `writable` when the folder, or one above it, is open to others (open_to_others), or a
-# folder above it belongs to anyone but root and that owner.
-folder_problem() {
-  owner=$(owner_of "$DIR")
-  if [ "$owner" != 0 ]; then
-    name=$(stat_of %U %Su "$DIR")
-    case " $(id -nG "$name" 2>/dev/null) " in
-      *" docker "*) ;;
-      *) [ "$TRUST_OWNER" = yes ] || { [ "$MODE" = run ] && [ "$(state_value trust dir)" = "$DIR" ]; } || { echo "owner $DIR $(folder_line "$DIR")"; return 0; } ;;
+
+parse_args() {
+  mode=run
+  dir=''
+  owner=''
+  restart=1
+  trust=''
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --install) mode=install ;;
+      --remove) mode=remove ;;
+      --no-restart) restart='' ;;
+      --trust-folder-owner) trust=1 ;;
+      --dir | --user)
+        { [ $# -ge 2 ] && [ -n "$2" ]; } || fail "$1 needs a value"
+        if [ "$1" = --dir ]; then dir=$2; else owner=$2; fi
+        shift
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *) fail "unknown option: $1" ;;
     esac
-  fi
-  if open_to_others "$DIR"; then echo "writable $DIR $(folder_line "$DIR")"; return 0; fi
-  parent=$(dirname "$DIR")
-  while :; do
-    up=$(owner_of "$parent")
-    if { [ "$up" != 0 ] && [ "$up" != "$owner" ]; } || open_to_others "$parent"; then echo "writable $parent $(folder_line "$parent")"; return 0; fi
-    [ "$parent" = / ] && return 0
-    parent=$(dirname "$parent")
+    shift
   done
 }
 
-# update.sh's exit code, as the server reads it (deploy/update.sh lists them).
-result_of() {
-  case "$1" in
-    0) echo updated ;;
-    1) echo rolled-back ;;
-    2) echo rollback-failed ;;
-    3) echo busy ;;
-    4) echo refused ;;
-    5) echo older ;;
-    6) echo no-room ;;
-    *) echo failed ;;
-  esac
-}
+holds_compose() { [ -f "$1/compose.yaml" ] || [ -f "$1/docker-compose.yml" ]; }
 
-# systemd starts this when the request appears, the owner's policy changes or .env does (an update pins its image there):
-# what the status says of the hold and of the running image is said again each time.
-run_requested() {
-  [ -d "$STATUS" ] || exit 0
-  layout=$(status_value runner layout)
-  if [ -n "$layout" ]; then write_runner "$layout"; fi
-  [ -e "$REQUESTS/request" ] || [ -L "$REQUESTS/request" ] || exit 0
-  # The server's files, in the server's folder: removed (a link itself, never what it names), never read. `fresh` says the
-  # server's own check knows of a newer stable version than the last answer: then that answer is checked, not reused.
-  fresh=no
-  if [ -e "$REQUESTS/fresh" ] || [ -L "$REQUESTS/fresh" ]; then fresh=yes; fi
-  rm -rf -- "$REQUESTS/request" "$REQUESTS/fresh"
-  run=$(($(number "$(status_value last run)") + 1))
-  ran=$(number "$(status_value last ran)")
-  since=$(($(date +%s) - $(number "$(status_value last at)")))
-  if [ "$since" -lt "$QUIET_S" ]; then sleep $((QUIET_S - since)); fi
-  now=$(date +%s)
-  version=""
-  detail=""
-  done_with() { write_status last "run=$run" state=done "result=$1" "at=$(date +%s)" "ran=$ran" ${version:+"version=$version"} ${detail:+"detail=$detail"}; }
-  if held; then done_with held; return; fi
-  problem=$(folder_problem)
-  if [ -n "$problem" ]; then detail=${problem#* }; done_with unsafe; return; fi
-  image=$(server_image)
-  if [ "$(released)" != yes ]; then done_with unreleased; return; fi
-  if [ ! -f "$UPDATER" ] || [ ! -f "$DIR/update.sh" ] || [ -L "$DIR/update.sh" ]; then done_with no-updater; return; fi
-  if ! same_updater; then done_with stale; return; fi
-  ask_target() { ZIGBOT_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" --print-target </dev/null 2>/dev/null; }
-  target=""
-  # Nothing to do a moment ago, on the same image: the same answer, without asking GitHub or the registry again; when the
-  # server knows of a newer version, only GitHub is asked whether the stable image is still the same.
-  if [ "$(state_value idle image)" = "$image" ] && [ $((now - $(number "$(state_value idle at)"))) -lt "$IDLE_S" ]; then
-    if [ "$fresh" = yes ]; then target=$(ask_target) || { done_with refused; return; }; fi
-    if [ "$fresh" = no ] || [ "${target% *}" = "$(state_value idle target)" ]; then
-      version=$(state_value idle version)
-      done_with updated
-      return
+choose_dir() {
+  [ -n "$dir" ] || dir=$(setting INSTALL_DIR)
+  if [ -z "$dir" ]; then
+    own=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || own=''
+    if [ -n "$own" ] && holds_compose "$own"; then
+      dir=$own
+    else
+      dir=/opt/zynai
     fi
   fi
-  if [ $((now - ran)) -lt "$GAP_S" ]; then done_with too-soon; return; fi
-  [ -n "$target" ] || target=$(ask_target) || { done_with refused; return; }
-  version=${target##* }
-  if [ "$(state_value blocked image)" = "$image" ] && [ "$(state_value blocked target)" = "${target% *}" ]; then done_with not-retried; return; fi
-  write_status last "run=$run" state=running "at=$now" "ran=$ran" "version=$version"
-  before=$(server_mark)
-  code=0
-  ZIGBOT_UPDATE_BY_RUNNER=1 bash "$UPDATER" --dir "$DIR" </dev/null || code=$?
-  if [ -z "$before" ] || [ "$before" != "$(server_mark)" ]; then ran=$now; fi
-  rm -f "$IDLE"
-  if [ "$code" = 0 ] && [ "$ran" != "$now" ]; then printf '%s\n' "image=$image" "at=$now" "target=${target% *}" "version=$version" | place "$IDLE" 600; fi
-  if [ "$code" = 1 ]; then printf '%s\n' "image=$image" "target=${target% *}" | place "$BLOCKED" 600; fi
-  if [ "$code" = 0 ] && [ "$ran" = "$now" ]; then rm -f "$BLOCKED"; fi
-  done_with "$(result_of "$code")"
+  case $dir in
+    /) fail "The install folder cannot be /." ;;
+    /*) ;;
+    *) fail "--dir must be an absolute path" ;;
+  esac
+  only "$dir" 'A-Za-z0-9/._-' || fail "--dir may only hold letters, digits, / . _ and -"
+  dir=${dir%/}
 }
 
-need_root() {
-  [ "$(id -u)" = 0 ] || fail "Run this as root: sudo $0 $*"
+require_root() { [ "$(id -u)" = 0 ] || fail "Run this as root (with sudo)."; }
+
+# ---- the install -----------------------------------------------------------------------------------------------------
+
+layout() {
+  if grep -qF "$MARKER" "$dir/compose.yaml" 2>/dev/null; then printf installer; else printf compose; fi
 }
 
-layout_of() {
-  if [ -f "$DIR/compose.yaml" ] && grep -qF "$INSTALLER_MARK" "$DIR/compose.yaml"; then echo installer
-  elif [ -f "$DIR/compose.yaml" ] || [ -f "$DIR/docker-compose.yml" ]; then echo compose
+compose() { (cd "$dir" && docker compose "$@"); }
+
+service_name() { printf zynai; }
+
+server_container() { compose ps -aq "$(service_name)" 2>/dev/null | head -n 1; }
+
+running_image() {
+  container=$(server_container)
+  [ -z "$container" ] || docker inspect -f '{{.Image}}' "$container" 2>/dev/null
+}
+
+# Which container runs and since when: it differs after a run that stopped the server.
+server_identity() {
+  container=$(server_container)
+  [ -z "$container" ] || docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$container" 2>/dev/null
+}
+
+is_release() {
+  number=${1#v}
+  case $number in
+    '' | *[!0-9.]* | .* | *. | *..* | *.*.*.*) return 1 ;;
+    *.*.*) return 0 ;;
+  esac
+  return 1
+}
+
+released_image() {
+  [ -n "$1" ] || return 1
+  is_release "$(docker image inspect -f '{{index .Config.Labels "org.opencontainers.image.version"}}' "$1" 2>/dev/null)"
+}
+
+held() { [ -f "$policy" ] && tr -d ' \t\r\n' <"$policy" | grep -qF '"updates":"hold"'; }
+
+# ---- files in root's state folder ------------------------------------------------------------------------------------
+
+# record FILE MODE: standard input replaces the file in one rename.
+record() {
+  part=$(mktemp "$state/.new.XXXXXX") || fail "Cannot write in $state."
+  { cat >"$part" && chmod "$2" "$part"; } || {
+    rm -f "$part"
+    fail "Cannot write $1."
+  }
+  if [ -L "$1" ] || [ -d "$1" ]; then
+    rm -f "$part"
+    fail "$1 is a link or a folder; refusing to write it."
   fi
+  mv -f "$part" "$1" || {
+    rm -f "$part"
+    fail "Cannot write $1."
+  }
 }
 
-# The checkout's own Compose file stays as git has it: the two folders go in Compose's override file beside it.
-override_file() {
-  if [ -f "$DIR/compose.yaml" ]; then echo "$DIR/compose.override.yaml"; else echo "$DIR/docker-compose.override.yml"; fi
+field() { [ ! -f "$1" ] || sed -n "s/^$2=//p" "$1" | tail -n 1; }
+
+number_field() {
+  value=$(field "$1" "$2")
+  case $value in '' | *[!0-9]*) value=0 ;; esac
+  printf '%s' "$value"
 }
+
+write_runner_status() {
+  if held; then on_hold=yes; else on_hold=no; fi
+  if released_image "$(running_image)"; then released=yes; else released=no; fi
+  printf 'layout=%s\ndir=%s\nservice=%s\nheld=%s\nrelease=%s\n' "$(layout)" "$dir" "$(service_name)" "$on_hold" "$released" |
+    record "$status/runner" 644
+}
+
+# write_last STATE RESULT [VERSION] [DETAIL]
+write_last() {
+  {
+    printf 'run=%s\nstate=%s\nresult=%s\nat=%s\nran=%s\n' "$run" "$1" "$2" "$(date +%s)" "$ran"
+    [ -z "${3:-}" ] || printf 'version=%s\n' "$3"
+    [ -z "${4:-}" ] || printf 'detail=%s\n' "$4"
+  } | record "$status/last" 644
+}
+
+finish() {
+  write_last done "$1" "${2:-}" "${3:-}"
+  exit 0
+}
+
+# ---- who can change what root runs -----------------------------------------------------------------------------------
+
+stat_of() { stat -L -c "$1" "$2" 2>/dev/null; }
+
+user_name() { getent passwd "$1" 2>/dev/null | cut -d : -f 1; }
+
+# A group that holds the folder's owner and nobody else.
+private_group() {
+  name=$(user_name "$2")
+  [ -n "$name" ] || return 1
+  entry=$(getent group "$1" 2>/dev/null) || return 1
+  [ "$(printf '%s' "$entry" | cut -d : -f 1)" = "$name" ] || return 1
+  members=$(printf '%s' "$entry" | cut -d : -f 4)
+  [ -z "$members" ] || [ "$members" = "$name" ] || return 1
+  accounts=$(getent passwd 2>/dev/null) || return 1
+  [ -n "$accounts" ] || return 1
+  others=$(printf '%s\n' "$accounts" | awk -F : -v gid="$1" -v name="$name" '$4 == gid && $1 != name')
+  [ -z "$others" ]
+}
+
+# open_to_others PATH OWNER_UID
+open_to_others() {
+  bits=$(stat_of %a "$1")
+  group=$(stat_of %g "$1")
+  [ -n "$bits" ] && [ -n "$group" ] || return 0
+  bits=$((0$bits))
+  [ $((bits & 01000)) = 0 ] || return 1
+  [ $((bits & 2)) = 0 ] || return 0
+  [ $((bits & 020)) != 0 ] || return 1
+  [ "$group" != 0 ] || return 1
+  ! private_group "$group" "$2"
+}
+
+owner_trusted() {
+  [ -n "$trust" ] && return 0
+  [ "$mode" = run ] && [ "$(field "$state/trust" dir)" = "$dir" ]
+}
+
+in_docker_group() {
+  name=$(user_name "$1")
+  [ -n "$name" ] && id -nG "$name" 2>/dev/null | tr ' ' '\n' | grep -qx docker
+}
+
+describe_folder() { printf '%s %s' "$1" "$(stat_of '%U:%G %a' "$1")"; }
+
+# 0 when only trusted accounts can change what runs; else sets problem and unsafe.
+folder_is_safe() {
+  problem=''
+  unsafe=''
+  folder_owner=$(stat_of %u "$dir")
+  if [ "$folder_owner" != 0 ] && ! in_docker_group "$folder_owner" && ! owner_trusted; then
+    problem=owner
+    unsafe=$(describe_folder "$dir")
+    return 1
+  fi
+  path=$dir
+  while :; do
+    bad=''
+    if open_to_others "$path" "$folder_owner"; then bad=1; fi
+    if [ "$path" != "$dir" ]; then
+      above=$(stat_of %u "$path")
+      [ "$above" = 0 ] || [ "$above" = "$folder_owner" ] || bad=1
+    fi
+    if [ -n "$bad" ]; then
+      problem=writable
+      unsafe=$(describe_folder "$path")
+      return 1
+    fi
+    [ "$path" != / ] || return 0
+    path=$(dirname "$path")
+  done
+}
+
+# ---- run: what systemd starts ----------------------------------------------------------------------------------------
+
+# update.sh with the folder and nothing else from anyone but root.
+root_update() { ZYNAI_UPDATE_BY_RUNNER=1 bash "$state/update.sh" --dir "$dir" "$@" </dev/null; }
+
+same_file() {
+  if command -v timeout >/dev/null 2>&1; then timeout 10 cmp -s "$1" "$2"; else cmp -s "$1" "$2"; fi
+}
+
+result_of() {
+  case $1 in
+    0) printf updated ;;
+    1) printf rolled-back ;;
+    2) printf rollback-failed ;;
+    3) printf busy ;;
+    4) printf refused ;;
+    5) printf older ;;
+    6) printf no-room ;;
+    *) printf failed ;;
+  esac
+}
+
+# Sets target and version from root's update.sh.
+ask_target() {
+  answer=$(root_update --print-target) || return 1
+  target=${answer%% *}
+  version=''
+  case $answer in *' '*) version=${answer#* } ;; esac
+  is_release "$version" || version=''
+  [ -n "$target" ]
+}
+
+check_updater() {
+  [ -f "$state/update.sh" ] || finish no-updater
+  [ -f "$dir/update.sh" ] && [ ! -L "$dir/update.sh" ] || finish no-updater
+  same_file "$dir/update.sh" "$state/update.sh" || finish stale
+}
+
+# Nothing to do a moment ago on this same image: answer without running update.sh again.
+check_idle() {
+  [ "$(field "$state/idle" image)" = "$image" ] || return 0
+  [ $((now - $(number_field "$state/idle" at))) -lt "$idle_s" ] || return 0
+  if [ -n "$fresh" ]; then
+    ask_target || finish refused
+    [ "$target" = "$(field "$state/idle" target)" ] || return 0
+  fi
+  finish updated "$(field "$state/idle" version)"
+}
+
+run_update() {
+  write_last running updated "$version"
+  before=$(server_identity)
+  code=0
+  root_update || code=$?
+  after=$(server_identity)
+  stopped=''
+  if [ -z "$before" ] || [ "$before" != "$after" ]; then
+    stopped=1
+    ran=$(date +%s)
+  fi
+  rm -f "$state/idle"
+  if [ "$code" = 0 ] && [ -z "$stopped" ]; then
+    printf 'image=%s\nat=%s\ntarget=%s\nversion=%s\n' "$image" "$(date +%s)" "$target" "$version" | record "$state/idle" 600
+  elif [ "$code" = 1 ]; then
+    printf 'image=%s\ntarget=%s\n' "$image" "$target" | record "$state/blocked" 600
+  elif [ "$code" = 0 ]; then
+    rm -f "$state/blocked"
+  fi
+  finish "$(result_of "$code")" "$version"
+}
+
+run_request() {
+  [ -d "$status" ] || exit 0
+  [ -z "$(field "$status/runner" layout)" ] || write_runner_status
+  [ -e "$requests/request" ] || [ -L "$requests/request" ] || exit 0
+
+  fresh=''
+  if [ -e "$requests/fresh" ] || [ -L "$requests/fresh" ]; then fresh=1; fi
+  # Without following links: the server owns this folder.
+  rm -rf "${requests:?}/request" "${requests:?}/fresh" || fail "Cannot remove the request."
+
+  run=$(($(number_field "$status/last" run) + 1))
+  ran=$(number_field "$status/last" ran)
+  since=$(($(date +%s) - $(number_field "$status/last" at)))
+  if [ "$since" -ge 0 ] && [ "$since" -lt "$quiet_s" ]; then sleep $((quiet_s - since)); fi
+
+  ! held || finish held
+  folder_is_safe || finish unsafe '' "$unsafe"
+  image=$(running_image)
+  released_image "$image" || finish unreleased
+  check_updater
+  now=$(date +%s)
+  check_idle
+  [ $((now - ran)) -ge "$gap_s" ] || finish too-soon
+  ask_target || finish refused
+  # A version that did not work here is not tried again until a person runs update.sh or another one is stable.
+  if [ "$(field "$state/blocked" image)" = "$image" ] && [ "$(field "$state/blocked" target)" = "$target" ]; then
+    finish not-retried "$version"
+  fi
+  run_update
+}
+
+# ---- --install -------------------------------------------------------------------------------------------------------
+
+volume_lines() {
+  printf '      - %s/request:/run/zynai-update/request\n' "$state"
+  printf '      - %s/status:/run/zynai-update/status:ro\n' "$state"
+}
+
+override_name() {
+  if [ -f "$dir/compose.yaml" ]; then printf compose.override.yaml; else printf docker-compose.override.yml; fi
+}
+
+ours() { [ ! -L "$1" ] && grep -qF "$OVERRIDE_MARKER" "$1" 2>/dev/null; }
 
 check_override() {
-  file=$(override_file)
-  [ ! -L "$file" ] || fail "$file is a link, so it was left alone."
-  if [ -f "$file" ] && ! grep -qF "$OVERRIDE_MARK" "$file"; then
-    fail "$file is yours, so it was left alone. Add this to its $(server_service) service, then run this again:
-    volumes:
-      - $REQUESTS:$IN_CONTAINER/request
-      - $STATUS:$IN_CONTAINER/status:ro
-      - $REQUESTS:$LEGACY_IN_CONTAINER/request
-      - $STATUS:$LEGACY_IN_CONTAINER/status:ro"
-  fi
-  if grep -q '^COMPOSE_FILE=' "$DIR/.env" 2>/dev/null; then
-    fail "$DIR/.env names its Compose files (COMPOSE_FILE), so Compose would not read $file. Add $(basename "$file") to COMPOSE_FILE, then run this again."
-  fi
-}
-
-write_override() {
-  place "$(override_file)" 644 <<OVERRIDE
-$OVERRIDE_MARK: the Update server button's two folders, the request one the server writes to and the status one
-# it reads. update-runner.sh --remove takes this file away.
-services:
-  $(server_service):
-    volumes:
-      - $REQUESTS:$IN_CONTAINER/request
-      - $STATUS:$IN_CONTAINER/status:ro
-      - $REQUESTS:$LEGACY_IN_CONTAINER/request
-      - $STATUS:$LEGACY_IN_CONTAINER/status:ro
-OVERRIDE
-}
-
-# The user and group that own the server's /data on the host, as numbers: the container runs as them.
-data_owner() {
-  cid=$(server_container)
-  [ -n "$cid" ] || return 0
-  source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$cid" 2>/dev/null)
-  [ -n "$source" ] || return 0
-  stat -c '%u:%g' "$source" 2>/dev/null || stat -f '%u:%g' "$source" 2>/dev/null
-}
-
-# SECURITY: in a checkout the folder's owner can change what root runs here (its Compose files and .env decide what
-# `docker compose up` starts). Fine when that owner is root or may run Docker already; anyone else, only when asked.
-check_owner() {
-  problem=$(folder_problem)
-  where=${problem#* }
-  case "$problem" in
-    owner*) fail "${where% * *} (${where#* }) belongs to someone who cannot run Docker. Whoever owns it can change what root runs when the app asks for an update (its Compose files and .env decide what docker compose up starts). Move it to a folder root owns, or run this again with --trust-folder-owner if that is what you want." ;;
-    writable*) fail "${where% * *} (${where#* }) can be changed by someone other than root and the owner of $DIR, who could then change what root runs when the app asks for an update. Make it writable by its owner only (chmod go-w ${where% * *}), then run this again." ;;
-  esac
-}
-
-# Root's folder as an --install up to 0.1.203 made it, with its blocked and status files, moves to STATE in one rename,
-# never while an update it started still runs. The server's container keeps the folder it mounted, and a link at the old
-# path serves Compose files that still name it until prune_legacy_link finds none.
-move_legacy_state() {
-  [ "$STATE" = /var/lib/zigbot-update ] || return 0
-  [ -d "$LEGACY_STATE" ] && [ ! -L "$LEGACY_STATE" ] && [ ! -e "$STATE" ] && [ ! -L "$STATE" ] || return 0
-  if systemctl is-active --quiet "$LEGACY_UNIT.service" 2>/dev/null; then
-    fail "An update the app asked for is running ($LEGACY_UNIT.service), so nothing was changed. Run this again once it has finished."
-  fi
-  mv "$LEGACY_STATE" "$STATE" || fail "Could not move $LEGACY_STATE to $STATE, so nothing was changed."
-  ln -s "$STATE" "$LEGACY_STATE" || true
-}
-
-prune_legacy_link() {
-  [ -L "$LEGACY_STATE" ] && [ "$(readlink "$LEGACY_STATE")" = "$STATE" ] || return 0
-  if grep -qsF "$LEGACY_STATE" "$DIR"/*.yaml "$DIR"/*.yml; then return 0; fi
-  if docker ps -aq 2>/dev/null | xargs -r docker inspect 2>/dev/null | grep -qF "$LEGACY_STATE"; then return 0; fi
-  rm -f "$LEGACY_STATE"
-}
-
-# The units and the runner an --install up to 0.1.203 wrote. Taken away only once this one's units are on, and never
-# both enabled: two .path units would run two updates for one request.
-drop_legacy_button() {
-  [ -f "$SYSTEMD_DIR/$LEGACY_UNIT.path" ] || [ -f "$SYSTEMD_DIR/$LEGACY_UNIT.service" ] || [ -f "$SBIN_DIR/$LEGACY_RUNNER" ] || return 0
-  if command -v systemctl >/dev/null 2>&1; then systemctl disable --now "$LEGACY_UNIT.path" >/dev/null 2>&1 || true; fi
-  rm -f "$SYSTEMD_DIR/$LEGACY_UNIT.path" "$SYSTEMD_DIR/$LEGACY_UNIT.service" "$SBIN_DIR/$LEGACY_RUNNER"
-  if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
-}
-
-install_button() {
-  need_root --install
-  if ! command -v systemctl >/dev/null 2>&1 || [ ! -d "$SYSTEMD_DIR" ]; then
-    fail "This server has no systemd, so the app cannot update it. Update it here instead: cd $DIR && sudo ./update.sh"
-  fi
-  [ -f "$DIR/update.sh" ] || fail "There is no update.sh in $DIR. Get it first (git pull, or run the installer again)."
-  layout=$(layout_of)
-  [ -n "$layout" ] || fail "There is no compose.yaml or docker-compose.yml in $DIR. Name the install's folder: --dir PATH"
-  [ "$layout" = installer ] || check_override
-  check_owner
-  move_legacy_state
-  other=$(status_value runner dir)
-  if [ -n "$other" ] && [ "$other" != "$DIR" ]; then
-    fail "This server's button already updates $other: one install per server. To move it: sudo $0 --remove --dir $other, then run this again."
-  fi
-  [ -n "$USER_IDS" ] || USER_IDS=$(data_owner)
-  case "$USER_IDS" in
-    *[!0-9:]* | : | :* | *: | *:*:* | "") fail "Could not tell who owns the server's data. Start it first (docker compose up -d), or name the owner: --user UID:GID" ;;
-  esac
-  [ ! -L "$STATE" ] || fail "$STATE is a link, so it was left alone."
-  install -d -m 0755 -o 0 -g 0 "$STATE" "$STATUS"
-  install -d -m 0700 -o "${USER_IDS%%:*}" -g "${USER_IDS##*:}" "$REQUESTS"
-  install -d -m 0755 "$SBIN_DIR"
-  # Root's own copies: a checkout's folder is its owner's, so what root runs never comes from it at the time of a run.
-  place "$UPDATER" 755 <"$DIR/update.sh"
-  place "$SBIN_DIR/$RUNNER" 755 <"$0"
-  # Root's own settings at the time of the install, never anything the server writes.
-  extra=""
-  for name in STABLE_URL NEWEST_URL UPDATE_WAIT_S RUNNER_GAP_S RUNNER_QUIET_S RUNNER_IDLE_S; do
-    value=$(printenv "ZIGBOT_$name" || printenv "OMB_$name" || true)
-    case "$value" in '' | *[!A-Za-z0-9:/._-]*) ;; *) extra="$extra ZIGBOT_$name=$value" ;; esac
+  for name in compose.override.yaml compose.override.yml docker-compose.override.yml docker-compose.override.yaml; do
+    file=$dir/$name
+    [ -e "$file" ] || [ -L "$file" ] || continue
+    ours "$file" || fail "$file is yours, so it is not touched. Add these volumes to the server's service there, or remove it:
+$(volume_lines)"
   done
-  place "$SYSTEMD_DIR/$UNIT.path" 644 <<UNIT
+  if grep -q '^COMPOSE_FILE=' "$dir/.env" 2>/dev/null; then
+    fail "$dir/.env sets COMPOSE_FILE, so Compose would ignore an override file. Remove that line, then run this again."
+  fi
+}
+
+explain_unsafe() {
+  if [ "$problem" = owner ]; then
+    fail "The button would let the owner of $unsafe run commands as root. Give the folder to root, add that user to the docker group, or run again with --trust-folder-owner."
+  fi
+  fail "Others can change what root would run: $unsafe. Move the install, or close it (chmod go-w), then run this again."
+}
+
+check_one_install() {
+  other=$(field "$status/runner" dir)
+  [ -z "$other" ] || [ "$other" = "$dir" ] ||
+    fail "The button already serves $other. First: sudo sh update-runner.sh --remove --dir $other"
+}
+
+data_owner() {
+  [ -z "$owner" ] || return 0
+  container=$(server_container)
+  source=''
+  [ -z "$container" ] ||
+    source=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container" 2>/dev/null)
+  [ -z "$source" ] || owner=$(stat_of %u:%g "$source")
+  [ -n "$owner" ] || fail "Cannot tell which user the server runs as; give --user UID:GID."
+}
+
+check_owner() {
+  case $owner in
+    *[!0-9:]* | *:*:* | :* | *:) fail "--user takes UID:GID, two numbers" ;;
+    *:*) ;;
+    *) fail "--user takes UID:GID, two numbers" ;;
+  esac
+}
+
+# install_copy SOURCE TARGET
+install_copy() {
+  [ ! -d "$2" ] || fail "$2 is a folder."
+  part=$(mktemp "$2.XXXXXX") || fail "Cannot write $2."
+  { cat "$1" >"$part" && chmod 755 "$part" && mv -f "$part" "$2"; } || {
+    rm -f "$part"
+    fail "Cannot write $2."
+  }
+}
+
+# unit_file NAME: standard input becomes the systemd unit.
+unit_file() {
+  part=$(mktemp "$systemd_dir/$1.XXXXXX") || fail "Cannot write in $systemd_dir."
+  { cat >"$part" && chmod 644 "$part" && mv -f "$part" "$systemd_dir/$1"; } || fail "Cannot write $1."
+}
+
+frozen_settings() {
+  for name in STABLE_URL NEWEST_URL UPDATE_WAIT_S RUNNER_GAP_S RUNNER_QUIET_S RUNNER_IDLE_S; do
+    value=$(setting "$name")
+    if [ -n "$value" ] && only "$value" 'A-Za-z0-9:/._-'; then printf ' ZYNAI_%s=%s' "$name" "$value"; fi
+  done
+}
+
+write_units() {
+  unit_file zynai-update.path <<EOF
 [Unit]
-Description=Runs Zig Bot's update.sh when the server asks (Settings, Update server)
+Description=Watch for Zyn AI's Update server button
 
 [Path]
-PathExists=$REQUESTS/request
-PathChanged=$POLICY
-PathChanged=$DIR/.env
+PathExists=$requests/request
+PathChanged=$policy
+PathChanged=$dir/.env
 
 [Install]
 WantedBy=multi-user.target
-UNIT
-  place "$SYSTEMD_DIR/$UNIT.service" 644 <<UNIT
+EOF
+  unit_file zynai-update.service <<EOF
 [Unit]
-Description=Zig Bot's update.sh for $DIR, asked for from the app
+Description=Run Zyn AI's Update server button
 
 [Service]
 Type=oneshot
-Environment=HOME=/root ZIGBOT_INSTALL_DIR=$DIR$extra
-ExecStart=$SBIN_DIR/$RUNNER
+Environment=HOME=/root ZYNAI_INSTALL_DIR=$dir$(frozen_settings)
+ExecStart=$sbin/zynai-update-button
 TimeoutStartSec=4h
-UNIT
-  systemctl daemon-reload >/dev/null 2>&1 || true
-  systemctl enable --now "$UNIT.path" >/dev/null 2>&1 || fail "systemd did not switch on $UNIT.path. See: systemctl status $UNIT.path"
-  drop_legacy_button
-  prune_legacy_link
-  [ "$layout" = installer ] || write_override
-  [ -f "$STATUS/last" ] || write_status last run=0 state=done result=updated at=0 ran=0
-  rm -f "$BLOCKED" "$IDLE" "$TRUST"
-  if [ "$TRUST_OWNER" = yes ]; then printf '%s\n' "dir=$DIR" | place "$TRUST" 600; fi
-  write_runner "$layout"
-  if [ "$RESTART" = yes ]; then
-    say "Restarting the server so it sees the button's folders..."
-    (cd "$DIR" && docker compose up -d --no-build) >/dev/null || fail "docker compose up -d did not finish. Run it in $DIR."
-    prune_legacy_link
-  fi
-  say "The app can update this server now: Settings, Updates, Update server. After a git pull, run this again so it uses the new update.sh. To take the button away: sudo $0 --remove"
+EOF
 }
+
+root_folder() {
+  { chown root:root "$1" && chmod 755 "$1"; } || fail "Cannot give $1 to root."
+}
+
+install_button() {
+  require_root
+  command -v systemctl >/dev/null 2>&1 && [ -d "$systemd_dir" ] ||
+    fail "The button needs systemd. Update by hand with: sudo $dir/update.sh"
+  [ -f "$dir/update.sh" ] || fail "There is no update.sh in $dir."
+  holds_compose "$dir" || fail "There is no Compose file in $dir."
+  kind=$(layout)
+  [ "$kind" = installer ] || check_override
+  folder_is_safe || explain_unsafe
+  [ ! -L "$state" ] || fail "$state is a link; refusing to use it."
+  check_one_install
+  data_owner
+  check_owner
+
+  mkdir -p "$state" "$sbin" || fail "Cannot create $state."
+  # Security: root runs update.sh from here, so root takes the folder before trusting anything in it.
+  root_folder "$state"
+  [ ! -L "$status" ] && [ ! -L "$requests" ] || fail "$state holds a link where a folder belongs."
+  mkdir -p "$status" "$requests" || fail "Cannot create the folders in $state."
+  root_folder "$status"
+  chmod 700 "$requests" || fail "Cannot close $requests to other accounts."
+  chown "$owner" "$requests" || fail "Cannot give $requests to $owner."
+  install_copy "$dir/update.sh" "$state/update.sh"
+  install_copy "$0" "$sbin/zynai-update-button"
+  write_units
+  systemctl daemon-reload || fail "systemd did not reload."
+  systemctl enable --now zynai-update.path || fail "systemd did not start zynai-update.path."
+
+  if [ "$kind" != installer ]; then
+    name=$(override_name)
+    {
+      printf '%s\nservices:\n  %s:\n    volumes:\n' "$OVERRIDE_MARKER" "$(service_name)"
+      volume_lines
+    } | record "$dir/$name" 644 || exit 1
+  fi
+  [ -f "$status/last" ] || printf 'run=0\nstate=done\nresult=updated\nat=0\nran=0\n' | record "$status/last" 644
+  rm -f "$state/blocked" "$state/idle" "$state/trust"
+  [ -z "$trust" ] || printf 'dir=%s\n' "$dir" | record "$state/trust" 600
+  write_runner_status
+  if [ -n "$restart" ]; then
+    compose up -d --no-build || fail "The server did not restart with the button's folders."
+  fi
+  printf '%s\n' "The app can now update this server: Settings, Updates, Update server." \
+    "After a git pull, run this again. To remove it: sudo sh update-runner.sh --remove --dir $dir"
+}
+
+# ---- --remove --------------------------------------------------------------------------------------------------------
 
 remove_button() {
-  need_root --remove
-  other=$(status_value runner dir)
-  if [ -n "$other" ] && [ "$other" != "$DIR" ]; then
-    fail "This server's button updates $other, not $DIR, so nothing was removed. To remove it: sudo $0 --remove --dir $other"
+  require_root
+  other=$(field "$status/runner" dir)
+  [ -z "$other" ] || [ "$other" = "$dir" ] || fail "The button serves $other, not $dir: use --dir $other"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now zynai-update.path >/dev/null 2>&1 || true
   fi
-  if command -v systemctl >/dev/null 2>&1; then systemctl disable --now "$UNIT.path" >/dev/null 2>&1 || true; fi
-  rm -f "$SYSTEMD_DIR/$UNIT.path" "$SYSTEMD_DIR/$UNIT.service" "$SBIN_DIR/$RUNNER"
-  if command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
-  drop_legacy_button
-  for file in "$DIR/compose.override.yaml" "$DIR/docker-compose.override.yml"; do
-    if [ -f "$file" ] && [ ! -L "$file" ] && grep -qF "$OVERRIDE_MARK" "$file"; then rm -f "$file"; fi
+  rm -f "$systemd_dir/zynai-update.path" "$systemd_dir/zynai-update.service" "$sbin/zynai-update-button"
+  ! command -v systemctl >/dev/null 2>&1 || systemctl daemon-reload >/dev/null 2>&1 || true
+  for name in compose.override.yaml docker-compose.override.yml; do
+    if ours "$dir/$name"; then rm -f "$dir/$name"; fi
   done
-  if [ ! -L "$STATE" ]; then rm -rf -- "$STATE"; fi
-  if [ "$STATE" = /var/lib/zigbot-update ]; then
-    if [ -L "$LEGACY_STATE" ]; then rm -f "$LEGACY_STATE"; elif [ -d "$LEGACY_STATE" ]; then rm -rf -- "$LEGACY_STATE"; fi
-  fi
-  say "The app no longer updates this server. Update it here: cd $DIR && sudo ./update.sh"
+  [ -L "$state" ] || rm -rf "${state:?}"
+  printf '%s\n' "The app no longer updates this server. To update by hand: sudo $dir/update.sh"
 }
 
-case "$MODE" in
-  install) install_button ;;
-  remove) remove_button ;;
-  *) run_requested ;;
-esac
+main() {
+  umask 022
+  load_settings
+  parse_args "$@"
+  choose_dir
+  case $mode in
+    install) install_button ;;
+    remove) remove_button ;;
+    *) run_request ;;
+  esac
+}
+
+main "$@"

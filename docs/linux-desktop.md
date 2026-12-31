@@ -1,184 +1,201 @@
 # Ubuntu Desktop
 
-Zig Bot has an Ubuntu 24.04 LTS x86_64 desktop beta. The Electron package embeds the harness server, so
-installed builds do not require Node, pnpm, Swift, or a terminal at runtime. For giving a bot the same kind
-of Linux desktop on your own server instead of this machine, see [byo-vps.md](byo-vps.md).
+Zyn AI runs on Ubuntu 24.04 LTS (x86_64) as a desktop beta. The Electron
+package carries the harness server inside it, so an installed build needs no
+Node.js, pnpm, Swift or terminal to run.
+
+This page is for people who install and run Zyn AI on Ubuntu or another Linux,
+and for contributors who build and check the Linux packages. To give a bot a
+Linux desktop on your own server instead, see [byo-vps.md](byo-vps.md).
 
 ## What works
 
-- The native Electron window and embedded Zig Bot server on GNOME Xorg and GNOME Wayland.
-- Local Claude, Codex, Gemini, and other configured agent CLIs, and Grok Build.
-- Chat, streaming turns, approvals, bot-to-bot communication, and local data storage.
-- Composio connected apps and Boat cloud computers.
-- External documentation and OAuth links in the default browser.
-- An explicit, view-only local screen preview on GNOME Xorg and GNOME Wayland. The Wayland path uses the
-  native portal chooser and keeps the selected PipeWire stream open until the user stops sharing.
-- Explicit opt-in local computer control on GNOME Xorg using the bundled, pinned Cua Driver without its
-  decorative full-screen cursor overlay.
-- A fail-closed local-control state on GNOME Wayland while its separate real-seat input-safety gate in issue #345
-  is resolved.
+- A native Electron window with the embedded server, on GNOME with Xorg and on
+  GNOME with Wayland.
+- Local Claude, Codex, Gemini and other configured agent CLIs, and Grok Build.
+- Chat, streaming turns, approvals, bot-to-bot messages and local storage.
+- Composio connected apps and self-hosted VPS cloud desktops.
+- Documentation and OAuth links, which open in your default browser.
+- A view-only screen preview, on Xorg and on Wayland. On Wayland the native
+  portal chooser picks the screen, and a PipeWire stream stays open until you
+  stop it.
+- Opt-in local control on Xorg, through a bundled and pinned Cua Driver. It draws
+  no cursor overlay over your screen.
 
-The local preview does **not** give the bot control of this computer by itself. On Xorg, local control requires both
-the global **Enable local control** choice and assigning a bot to **This computer**; every action still enters the
-approval flow. On Wayland, local control is disabled and legacy opt-ins are cleared automatically. Automatic Wayland
-helper installation, native on-device dictation, and ARM64 remain unavailable and fail closed; follow their
-progress in upstream issue #29 and the safety hold in
-upstream issue #345. Bundled
-CUA supply-chain work is tracked in upstream issue #113. Xorg is tracked in
-upstream issue #79, and guarded GNOME/Wayland support in
-upstream issue #109.
+A preview is not control. On Xorg, a bot can use This computer only when you
+have turned on local control (**Turn on local control (Beta)**) and assigned the
+bot to **This computer**. Every action it asks for goes through approval. On
+Wayland local control stays off, and any opt-in saved earlier is cleared, until
+real-seat acceptance evidence shows its input safety. An automatic Wayland helper
+install, native on-device dictation and ARM64 are not available.
 
 ## Download packages
 
-Open the [latest release](https://github.com/Ayyappan9115/zigbot-releases/releases/latest) and take one Ubuntu 24.04 x86_64 package. A release without these files has no
-Linux build; look through the [releases page](https://github.com/Ayyappan9115/zigbot-releases/releases) for one that has, or [build it](#build-packages).
+Take the latest release from
+[zyn-ai-releases](https://github.com/Ayyappan9115/zyn-ai-releases/releases/latest).
+All releases are listed on the
+[releases page](https://github.com/Ayyappan9115/zyn-ai-releases/releases).
 
-- **`ZigBot-amd64.deb`**, the Debian package — recommended; APT installs its desktop dependencies and configures the bundled bot browser's sandbox.
-- **`ZigBot.AppImage`**, portable — does not install system files.
-- **`SHA256SUMS-ubuntu-x64.txt`**, the SHA-256 checksums of both.
+| File | Use |
+|---|---|
+| `ZynAI-amd64.deb` | Recommended. APT resolves the dependencies and the install sets up the browser sandbox. |
+| `ZynAI.AppImage` | Portable. |
+| `SHA256SUMS-ubuntu-x64.txt` | Checksums of both. |
 
-Each also carries its version in a second copy (`ZigBot-<version>-amd64.deb`).
+Each file also exists with its version in the name, such as
+`ZynAI-<version>-amd64.deb`. The unversioned names are copies that
+`pnpm release:downloads` makes with `scripts/stable-downloads.mjs`.
 
-> The Linux packages are built on a Mac. Their contents, architectures, file modes and install scripts are checked, but
-> these builds have not been started on a Linux computer yet.
+The Linux packages are built on a Mac. Their contents, architectures, file modes
+and install scripts are checked, but they have not yet been started on a Linux
+computer. To build them yourself, see [Build packages](#build-packages).
 
 ## Build packages
 
-Requirements for building from source:
-
-- Ubuntu 24.04 LTS x86_64, or a Mac
-- Node.js 24 or newer
-- pnpm 10.33.0 (Corepack can install the version declared by the project)
-
-The source repository is private: cloning it needs an account with access.
+You need Ubuntu 24.04 x86_64 or a Mac, Node.js 24 or newer, and pnpm 10.33.0
+(through Corepack). The source repository is private, so you need access to it.
 
 ```sh
-git clone https://github.com/Ayyappan9115/zigbot.git
-cd zigbot
+git clone https://github.com/Ayyappan9115/zyn-ai.git
+cd zynai
 corepack enable
 pnpm install --frozen-lockfile
 pnpm package:linux
 ```
 
-The build creates:
+`pnpm package:linux` prepares the app, stages the Cua Driver and runs
+electron-builder for an AppImage and a `.deb`. The files land in `release/`:
 
-- `release/ZigBot-<version>-amd64.deb`
-- `release/ZigBot-<version>-x86_64.AppImage`
+- `ZynAI-<version>-amd64.deb`
+- `ZynAI-<version>-x86_64.AppImage`
 
-`pnpm package:linux:rpm` makes the same two and `release/ZigBot-<version>-x86_64.rpm`. It needs the system's `rpmbuild`
-(`sudo apt install rpm` on Ubuntu, `rpm-build` on Fedora), and stops at once where there is none.
+For an `.rpm` as well, run `pnpm package:linux:rpm`. It also writes
+`ZynAI-<version>-x86_64.rpm` and needs `rpmbuild` (`sudo apt install rpm` on
+Ubuntu, `rpm-build` on Fedora). `scripts/require-rpmbuild.mjs` stops at once if it
+is missing.
 
-`pnpm verify:packages` opens the finished packages on any computer and checks what is inside: only x86-64 Linux code, the
-pinned hashes, file modes, install scripts, the desktop entry, licences and the update feed. It starts nothing. On a Mac
-the Cua Driver cannot run, so the build checks its pinned hash, header and embedded version instead of asking it.
+`pnpm verify:packages` opens the finished packages and checks that they hold
+only x86-64 Linux code, the pinned hashes, the file modes, the install scripts,
+the desktop entry, the licences and the update feed. It starts nothing. It takes
+`--dir RELEASE_DIR` and `--platform win32|linux`. On a Mac the Cua Driver cannot
+run, so the check uses its pinned hash, its header and its embedded version.
 
-The AppImage uses a static runtime and does not require the legacy `libfuse2` package.
+The AppImage uses a static runtime, so it needs no `libfuse2`.
 
 ## Install and run
 
-Install a downloaded Debian package with APT so its desktop dependencies are resolved:
+Install the `.deb` with APT, which pulls in what it needs:
 
 ```sh
-sudo apt install ./ZigBot-amd64.deb
+sudo apt install ./ZynAI-amd64.deb
 ```
 
-Then open **Zig Bot** from the GNOME application launcher. To remove it:
+Then open **Zyn AI** from the GNOME launcher. To remove it:
 
 ```sh
-sudo apt remove zigbot
+sudo apt remove zynai
 ```
 
-The portable AppImage does not install system files:
+For the AppImage, make it executable and run it. A file you built yourself is
+`release/ZynAI-*-x86_64.AppImage`. A downloaded one is `ZynAI.AppImage`.
 
 ```sh
-chmod +x release/ZigBot-*-x86_64.AppImage
-./release/ZigBot-*-x86_64.AppImage
+chmod +x release/ZynAI-*-x86_64.AppImage
+./release/ZynAI-*-x86_64.AppImage
 ```
 
-For a downloaded release AppImage, use `ZigBot.AppImage` in place of the versioned path above.
+### Fedora and RPM
 
-### Fedora and other RPM distributions
-
-The `.rpm` is community-supported and not part of a normal release, because it cannot be built on a Mac. Build it with
-`pnpm package:linux:rpm` on Fedora or Ubuntu; it is not tested on Fedora. Install it with the package manager so its desktop dependencies are resolved:
+Fedora support comes from the community. A normal release does not include the
+`.rpm`, because it cannot be built on a Mac. Build it with
+`pnpm package:linux:rpm`, then:
 
 ```sh
-sudo dnf install ./release/ZigBot-*.rpm
+sudo dnf install ./release/ZynAI-*.rpm
+sudo dnf remove zynai
 ```
 
-Remove it with `sudo dnf remove zigbot`. Updates are downloaded by the app, which then copies the `rpm` install
-command and opens a terminal for you to run it. Other RPM distributions (RHEL, openSUSE) and image-based Fedora
-editions such as Silverblue are untested; use the AppImage there.
-
-Recent Fedora releases run GNOME only on Wayland (no Xorg session to choose), so **This computer** stays unavailable
-there for now, as on Ubuntu's GNOME Wayland (see [Enable local control](#enable-local-control)). Chat, screen preview,
-Cloud desktop and Private desktop still work.
+An update downloads the new package, copies the rpm install command and opens a
+terminal. RHEL, openSUSE and Silverblue are untested, so use the AppImage there.
+Recent Fedora is Wayland-only, so **This computer** stays unavailable. Chat,
+screen preview, Cloud desktop and Private desktop still work.
 
 ### Arch Linux and EndeavourOS
 
-Arch-based distributions are not an official target. The release AppImage runs there, or you can build a native
-`.pacman` package yourself.
-
-#### Native pacman package
-Releases and CI do not build this package and nothing tests it. Removing it cleans up the launcher and browser
-profile; whether a pacman upgrade re-applies the install steps has not been verified. Build it from source:
+Arch is not an official target. The AppImage runs there. You can also build a
+pacman package and install it:
 
 ```sh
 pnpm package:arch
-sudo pacman -U release/ZigBot-<version>-x64.pacman
+sudo pacman -U release/ZynAI-*.pacman
 ```
 
-Replace `<version>` with the built version (for example, `0.1.149`). Then launch `zigbot` from the application launcher or command line.
-
-#### Portable AppImage
-A minimal Arch install lacks the FUSE helper and some desktop libraries the AppImage needs, so install them first:
+Releases and CI do not build the pacman package, and it is untested. On a
+minimal Arch install, the AppImage needs these libraries first:
 
 ```sh
 sudo pacman -S --needed fuse3 gtk3 nss alsa-lib libcups mesa
-chmod +x ZigBot.AppImage
-./ZigBot.AppImage
+chmod +x ZynAI.AppImage
+./ZynAI.AppImage
 ```
 
-A full desktop install (for example EndeavourOS with KDE or GNOME) usually has all of these already, and
-`--needed` skips the ones that are present. This was checked with the v0.1.138 AppImage on a current Arch
-Linux image (fuse3 3.18, gtk3 3.24, mesa 26.2): the app opens to the welcome screen.
+This was tried with an older AppImage on a current Arch image.
 
-### Updating
+### Update
 
-The app checks for updates in the background and downloads them by itself. Nothing restarts until you click
-**Restart to update**.
+Zyn AI checks for updates and downloads them in the background. Nothing
+restarts until you choose **Restart to update**.
 
-- **Debian package.** The click asks for your password once, in the system's own prompt, installs the update with
-  `apt-get` (so new dependencies are resolved) and reopens Zig Bot. The downloaded file is copied to a
-  root-only folder and checked against the checksum in the update feed first; a file that does not match is
-  refused and nothing is installed. Closing the prompt leaves the update ready to try again. If the session cannot
-  show a prompt (SSH, no desktop, no `pkexec`), the app falls back to copying the `sudo apt-get install` command
-  and opening a terminal, and says why. Set `ZIGBOT_UPDATE_INSTALL=terminal` to always use the terminal.
-- **AppImage.** The update replaces the AppImage when you restart; no password is needed.
-- **rpm and pacman packages** still use the terminal hand-off.
-- **A tree copied from a package built for another distribution** (an unpacked `.deb` on Arch, say) has no manager
-  that could install the update. The app says so and names the AppImage instead of copying a `sudo apt-get` command
-  this computer cannot run; install the AppImage once and it replaces itself on Restart from then on.
+- **Debian and Ubuntu.** One password prompt appears, through `/usr/bin/pkexec`,
+  and the update installs with `apt-get`. The downloaded file is copied to a
+  folder only root can read and is checked against the checksum in the update
+  feed first. A mismatch is refused. If you close the prompt, the update stays
+  ready to try again.
+- **No prompt possible** (an SSH session, no desktop, no `pkexec`). Zyn AI copies
+  the `sudo apt-get install` command, opens a terminal and says why. Set
+  `ZYNAI_UPDATE_INSTALL=terminal` to always use the terminal.
+- **AppImage.** The file is replaced on restart, with no password.
+- **rpm and pacman.** Zyn AI hands the install command to a terminal.
+- **A tree copied from another distribution's package**, such as an unpacked
+  `.deb` on Arch. Zyn AI says that no package manager can install it and names
+  `https://github.com/Ayyappan9115/zyn-ai-releases/releases/latest/download/ZynAI.AppImage`.
 
-### Bundled bot browser on Ubuntu 24.04
+## The bot browser on Ubuntu 24.04
 
-The desktop packages include the browser engine and browser runtime; no separate browser download is needed.
-Use the **`.deb` package** for browser-ready installation on Ubuntu 24.04. Its installer secures the browser's
-package-owned files and loads an AppArmor rule for that exact executable. The browser sandbox stays enabled,
-and the machine-wide user-namespace restriction is unchanged. Upgrades refresh the same rule; uninstalling
-the package removes it. Enabling a bot's browser and approving its actions remain explicit choices.
+The desktop packages carry the agent-browser engine and Chromium Headless Shell
+in `resources/browser-engine`. There is nothing else to download. The build step
+is `pnpm build:browser`, and [browser-packaging.md](browser-packaging.md) has the
+rest.
 
-An AppImage is portable and cannot install privileged system policy. On hosts restricting unprivileged
-user namespaces, its bundled browser can still report `No usable sandbox`. Install the `.deb` instead;
-do not add `--no-sandbox`, disable AppArmor globally, or allowlist arbitrary executables under your home
-directory. See [Chromium's explanation of the Ubuntu restriction](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
+Use the `.deb`. Its post-install script (`build/linux-after-install.sh`):
 
-Application data remains local in `~/.zigbot`. Electron browser data and window state use the normal XDG
-configuration directory (`~/.config/zigbot` unless the environment overrides it).
+- makes the browser tree owned by root;
+- sets `chrome-sandbox` to mode 4755;
+- loads an AppArmor profile named `zynai-browser` into
+  `/etc/apparmor.d/zynai-browser`. The source is
+  `build/linux-zynai-browser.apparmor`, which ships as
+  `resources/zynai-browser.apparmor`. It allows user namespaces for exactly
+  `/opt/Zyn AI/resources/browser-engine/chrome/chrome-headless-shell-linux64/chrome-headless-shell`.
+
+The sandbox stays on, and the machine-wide restriction on user namespaces is not
+changed. An upgrade refreshes the rule, and removing the package deletes it
+(`build/linux-after-remove.sh`). The package depends on `apparmor`, `libgbm1` and
+`libasound2t64 | libasound2`. See Chromium's
+[note on AppArmor user-namespace restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md).
+
+An AppImage cannot install system policy. On a host that restricts unprivileged
+user namespaces, its bundled browser can report "No usable sandbox". Install the
+`.deb`. Never add `--no-sandbox`, switch AppArmor off for the whole machine or
+allow executables under your home folder.
+
+App data lives in `~/.zynai`. Electron keeps its own browser data and window
+state in the app's user-data folder under `~/.config`. A bot's browser access is
+on by default for a workspace and a bot, and approving what it does stays
+explicit. There is no separate Chrome engine.
 
 ## Develop the desktop shell
 
-Development mode uses three processes. Keep each command running in its own terminal:
+Run three terminals:
 
 ```sh
 pnpm dev:server
@@ -186,249 +203,272 @@ pnpm dev
 pnpm dev:desktop
 ```
 
-For a package-shaped build without creating `.deb` or AppImage artifacts:
+`pnpm dev:desktop` stages cloudflared for this computer and starts Electron. To
+try a package-shaped build without making installers:
 
 ```sh
 pnpm package:linux:dir
-./release/linux-unpacked/zigbot
+./release/linux-unpacked/zynai
 ```
 
-## Agent CLI discovery
+## Agent CLIs are found on your PATH
 
-Applications launched from GNOME do not inherit the same interactive shell `PATH` as a terminal. Zig Bot
-keeps the inherited path and adds existing common locations such as:
+Apps that GNOME launches do not get your shell's `PATH`. Zyn AI keeps the `PATH`
+it inherited and adds the folders below that exist: `~/.local/bin`,
+`~/.npm-global/bin`, `~/.claude/local`, `~/.volta/bin`, `~/.bun/bin`,
+`~/.asdf/shims`, `~/.local/share/mise/shims`, `~/.deno/bin`, `~/bin`, each
+`~/.nvm/versions/node/*/bin`, and `/usr/local/bin`. It also asks your login shell
+for its `PATH` in the background.
 
-- `~/.local/bin`
-- `~/.claude/local`
-- `~/.volta/bin`
-- `~/.bun/bin`
-- `~/.asdf/shims`
-- `~/.deno/bin`
-- `~/.nvm/versions/node/*/bin`
-- `/usr/local/bin`
-
-It also probes the login shell in the background. If a CLI still is not detected, set an explicit additional
-path before launching the app from a terminal and verify it there:
+If a CLI still is not found, start Zyn AI from a terminal with the folder added:
 
 ```sh
-ZIGBOT_EXTRA_PATH=/your/custom/bin ./release/ZigBot-*-x86_64.AppImage
+ZYNAI_EXTRA_PATH=/your/custom/bin ./release/ZynAI-*-x86_64.AppImage
 ```
 
-Restart Zig Bot after installing or signing in to a CLI.
+Restart Zyn AI after you install a CLI or sign in to one.
 
 ## Xorg and Wayland
 
-The shell, chat, cloud computers, connected apps, and preview-only capture work in both GNOME session types.
-The Wayland chooser/select/persistent-stream/cancel/end/retry lifecycle has been validated in a real Ubuntu
-24.04 GNOME Wayland session. Zig Bot detects Wayland before XWayland when both `WAYLAND_DISPLAY` and
-`DISPLAY` exist, so capture cannot accidentally bypass portal-mediated behavior.
+Screen preview works on both. When both `WAYLAND_DISPLAY` and `DISPLAY` are set,
+Zyn AI treats the session as Wayland first, so capture cannot get around the
+portal. The chooser, select, persistent stream, cancel, end and retry steps have
+been checked on a real Ubuntu 24.04 GNOME Wayland session.
 
-Open the Computer panel and use the separate **Preview this computer** card. Capture never starts when the app
-or panel opens.
+Open a bot's **Screen** tab and find the card **Preview this computer**. A preview
+never starts by itself when the app or the panel opens.
 
-- **Xorg:** **Start preview** captures the primary monitor directly.
-- **Wayland:** **Choose a screen** opens the GNOME portal chooser once. The selected stream stays open until
-  you press **Stop preview**, close the panel, end sharing from GNOME, or quit the app.
+- **Xorg.** Choose **Start preview**. It captures the primary monitor directly.
+- **Wayland.** Choose **Pick a screen**. The GNOME portal chooser opens once. The
+  stream stays until you choose **Stop preview**, close the panel, GNOME ends
+  sharing, or you quit.
 
-Cancelling or ending Wayland sharing returns to a calm **Try again** state and never reopens the chooser
-automatically. Zig Bot does not capture screen audio, remember the selected monitor after restart, or
-offer an **Open Settings** action on Linux.
+If you cancel, or sharing ends, the button becomes **Try again**. Zyn AI never
+reopens the chooser by itself. A preview carries no screen audio, and Zyn AI does
+not remember the monitor after a restart.
 
-Local computer control is independent from preview. It is available after explicit opt-in on Xorg and remains
-fail-closed on Wayland. XWayland's `DISPLAY` never bypasses the Wayland safety gate.
+Local control does not depend on the preview. A `DISPLAY` that XWayland provides
+never gets around the Wayland gate.
 
 ## Enable local control
 
-Installed `.deb` and AppImage builds include the certified **Cua Driver 0.63.3** CLI and cursor-theme sidecar.
-On GNOME Xorg, open Settings, choose **Enable local control (Beta)**, wait for **Ready**, then explicitly assign a bot
-to **This computer**. No driver download, terminal command, `chmod`, or daemon setup is required. The owned daemon
-starts with `--no-overlay`, so Cua's decorative full-screen X11 cursor surface is never created. Zig Bot also
-uses Electron software rendering when the NVIDIA driver is loaded, to avoid the reproduced NVIDIA/libGLES
-GPU-process failure that could leave an invisible focused app window receiving input. Other GPUs keep hardware
-acceleration, because software rendering costs about a CPU core while the window animates. Set `ZIGBOT_LINUX_GPU=off`
-to force software rendering or `ZIGBOT_LINUX_GPU=on` to force the GPU.
+Local control uses the bundled Cua Driver 0.63.3 command-line tool and its
+cursor-theme sidecar. The card shows "Beta · Ubuntu 24.04 GNOME/{session} · Cua
+Driver 0.63.3".
 
-Cua actions use a private logical cursor. With the decorative overlay disabled, `move_cursor` does not move the
-user's physical pointer; approved click and typing actions still target the requested window, while the user's own
-mouse remains under their control.
+On GNOME with Xorg:
 
-On GNOME Wayland, **This computer** remains unavailable and an older persisted opt-in is reset to off with private
-file permissions. Sign out and choose an Xorg session from the login-screen session menu if it offers one
-(**Ubuntu on Xorg** on Ubuntu releases before 25.10). If it offers none (Ubuntu 25.10 and later, or Fedora, for
-example), use a cloud desktop. Either way you can keep using Chat, preview-only capture, Cloud, or Local VM.
-Wayland re-enablement requires its own real-seat evidence and will not be controlled by an environment override.
+1. Open a bot's **Screen** tab and find the **Local control** card.
+2. Choose **Turn on local control (Beta)**.
+3. Wait for **Ready**.
+4. Assign a bot to **This computer**.
 
-Upstream release assets are mutable, so the build uses an explicit reviewed digest as its trust anchor (the release's
-own `checksums.txt` and Sigstore bundles were checked when the digest was reviewed, but the build does not depend on them):
+To stop, choose **Turn off local control**. The card's **Guide to local control**
+link opens this page. Once it is on, the bots you assign can look at the active
+desktop and ask for mouse and keyboard actions, and each local action checks with
+you first. There is no driver to download and no terminal command, `chmod` or
+daemon to set up.
 
-- source commit: `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2`;
-- archive SHA-256: `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78`;
-- packaged driver SHA-256: `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7`;
-- packaged cursor-theme SHA-256: `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf`.
+How it behaves:
 
-Packaging verifies the exact archive size, checksum, member names/types/sizes, and inner hashes before extracting
-only those two executables. The app performs no runtime driver download or self-update. Cua's MIT license, the
-embedded Inter font's SIL OFL 1.1 notice, full dependency license texts, MPL source locations, and a CycloneDX
-inventory ship beside the binary; the reviewed source records live in [`third_party/cua-driver`](../third_party/cua-driver/).
-The reviewed native runtime adds roughly 14–21 MiB to a compressed Ubuntu artifact. The ELF
-requires glibc 2.30 or newer plus the standard Ubuntu X11/XInput/xkbcommon libraries already present on the supported
-Ubuntu 24.04 desktop; the package verifier executes the exact binary from every artifact layout.
+- The driver daemon runs with `--no-overlay`. Actions use a private logical
+  cursor, so with the overlay off `move_cursor` does not move your physical
+  pointer.
+- When an NVIDIA driver is loaded, Electron uses software rendering. Zyn AI looks
+  for `/proc/driver/nvidia/version` and `/sys/module/nvidia`
+  (`electron/linux-gpu.mjs`). On NVIDIA and libGLES the GPU process once left an
+  invisible window holding focus. Other GPUs keep acceleration. Software rendering
+  costs about one CPU core. Set `ZYNAI_LINUX_GPU=off` to force software
+  rendering, or `ZYNAI_LINUX_GPU=on` to force the GPU.
+- On Wayland, **This computer** is unavailable and an older saved opt-in is reset
+  to off, with private file permissions. Sign out and pick an Xorg session
+  (**Ubuntu on Xorg**) on Ubuntu before 25.10. Ubuntu 25.10 and later, and Fedora,
+  offer none, so use **Cloud desktop** or **Private desktop** there. Turning
+  Wayland back on needs real-seat evidence, and no environment variable overrides
+  it.
+- **Auto** never routes to your own desktop on Linux, and no approval for a Cloud
+  or Private desktop can authorize it.
 
-AppImage's pinned SquashFS toolchain can emit root-owned directories as `0755` or `0775`; the package verifier
-requires one of those modes consistently across the reviewed resource tree. Before execution, AppImage copies only
-the pinned binaries into a private `0700` stage and verifies their hashes again. DEB upgrades repair their exact
-package-owned path to `root:root 0755` automatically.
+### Where the driver comes from
 
-The packaged runtime remains outside ASAR for deterministic provenance and validation. In packaged builds neither a
-`CUA_DRIVER_PATH` value nor an ambient PATH candidate can replace it; on Wayland neither can bypass the safety gate.
-The one exception is Omarchy's package-owned `/usr/bin/cua-driver`, described in
-[Omarchy (Hyprland, experimental)](#omarchy-hyprland-experimental).
+| Item | Value |
+|---|---|
+| Source | Cua driver-rs 0.63.3, from [trycua/cua](https://github.com/trycua/cua/releases) |
+| Source commit | `4d37ba81f116c42285254bfcd6c8bc0c784ec8e2` |
+| Archive | `cua-driver-rs-0.63.3-linux-x86_64-binary.tar.gz`, 30,510,965 bytes |
+| Archive SHA-256 | `b971e8a2ed66f731337e5a315b7c15e657a1aeb1bf9fadf31384c43f652b5d78` |
+| Packaged driver SHA-256 | `093ebb94fd15b6c0a1b2b39794279d3531a1d4cd20a2864e142455193329b3e7` |
+| Cursor theme SHA-256 | `d537a56473730abf25161d851e50ea2bfd816da74738b90ce6525605ddb9fcbf` |
 
-The Xorg runtime uses private sockets, standard permission mode, per-action Zig Bot approvals,
-telemetry/update-check suppression, strict driver identity, overlay-free startup, and lifecycle cleanup tests. Those
-defenses remain necessary, but none substitutes for the real-seat acceptance evidence required to enable Wayland. Linux
-**Auto** never routes to the user's desktop, and no Cloud or Local VM approval can authorize it.
+Upstream release assets can change, so the build trusts a reviewed digest and not
+upstream's own checksums. Packaging checks the archive's size and checksum, its
+member names, types and sizes, and the hashes inside. It extracts only the two
+executables. Nothing downloads or updates at run time.
 
-### Known issue: Qt apps crash during Xorg sessions on current Qt (X11)
+Beside the binary ship the Cua MIT licence, the Inter font's SIL OFL 1.1 licence,
+the dependency licence texts, the locations of MPL source and a CycloneDX SBOM.
+The reviewed records are in [third_party/cua-driver](../third_party/cua-driver/).
+The driver adds about 14 to 21 MiB to a compressed package. Its ELF needs glibc
+2.30 or newer and Ubuntu's usual X11, XInput and xkbcommon libraries.
 
-On Xorg, each local-control session creates and later removes uinput pointer and keyboard devices.
-On hosts running current Qt (reported with Qt 6.11.3, X11 platform plugin), this device churn crashes
-every Qt application on the desktop — Telegram Desktop, Kate, Krusader and flameshot all SIGSEGV in the
-same second a device is removed, without any injected input involved (a use-after-free in Qt's XCB plugin).
-Tested outcomes (trycua/cua [issue #7325](https://github.com/trycua/cua/issues/7325)): Qt 6.4 and Qt 5.15
-did not crash, while Qt 6.8.3 and 6.10.1 on Ubuntu 24.04 did. A control run without Cua crashed too, so the
-affected condition is Qt's master-pointer removal behavior rather than a specific driver version.
-The fix belongs in the driver, which creates the devices once per lifetime
-in a persistent-device mode we do not ship yet: see upstream trycua/cua
-[issue #8451](https://github.com/trycua/cua/issues/8451) and the Cinnamon variant
-[issue #8197](https://github.com/trycua/cua/issues/8197). Until the driver fix lands, treat local control
-on a current-Qt X11 desktop as crash-prone for Qt apps.
+Permissions:
+
+- An AppImage's SquashFS can write root-owned folders as 0755 or 0775. The
+  verifier accepts either, as long as it is consistent.
+- An AppImage copies the pinned binaries into a private 0700 stage and checks
+  their hashes again.
+- A `.deb` upgrade repairs the package-owned path to `root:root` 0755. Its
+  post-install script secures `/opt/Zyn AI`, `resources`,
+  `resources/cua-linux-x64`, `cua-driver` and `cua-cursor-theme`.
+- The runtime sits outside the ASAR archive. In a packaged build neither
+  `CUA_DRIVER_PATH` nor a `PATH` entry replaces it. The one exception is Omarchy's
+  `/usr/bin/cua-driver`.
+- On Xorg the runtime uses private sockets and the standard permission mode,
+  asks approval for each action, suppresses telemetry and update checks, checks
+  the driver's identity strictly, starts without an overlay and cleans up after
+  itself.
+
+### Known issue: Qt applications crash on Xorg
+
+On Xorg, each local-control session creates and removes virtual `uinput` pointer
+and keyboard devices. On current Qt (reported with Qt 6.11.3, X11 plugin) this
+crashes Qt applications through a use-after-free in Qt's XCB plugin. Telegram
+Desktop, Kate, Krusader and flameshot have been reported to crash with SIGSEGV.
+Qt 6.4 and 5.15 did not crash, while Qt 6.8.3 and 6.10.1 on Ubuntu 24.04 did. A
+control run without Cua crashed too. The fix belongs in the driver, as a
+persistent-device mode that has not shipped. See the upstream reports
+[7325](https://github.com/trycua/cua/issues/7325),
+[8451](https://github.com/trycua/cua/issues/8451) and, for Cinnamon,
+[8197](https://github.com/trycua/cua/issues/8197).
 
 ## Omarchy (Hyprland, experimental)
 
-[Omarchy](https://omarchy.org) is Arch Linux with the Hyprland compositor. **This computer** works there only with
-Cua's Hyprland plugin turned on. The plugin gives bots two seats of their own inside Hyprland (`Cua-Agent` and
-`Cua-Agent-2`), so the compositor delivers their input to the target window without touching your pointer or
-keyboard. Every other Wayland desktop (GNOME, KDE, Sway, or Hyprland without the plugin) keeps the safety gate above.
-Support is experimental, like the plugin itself, which Omarchy leaves off by default and outside its normal installer.
+[Omarchy](https://omarchy.org) is Arch with Hyprland. On it, **This computer** works
+only when Cua's Hyprland plugin is on. The plugin gives bots two agent seats,
+`Cua-Agent` and `Cua-Agent-2`. Other Wayland desktops keep the gate closed.
 
-1. Install and start the AppImage as in [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros).
-2. Install Omarchy's Cua packages, `cua-driver-bin` and `cua-hyprland-plugin`, and turn the plugin on as
-   [Cua's Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In Omarchy's Lua configuration that is
-   `hl.config({plugin = {cua = {enabled = true}}})`; in a legacy configuration, `plugin:cua:enabled = true`. Then run
-   `hyprctl reload`.
-3. Check it: `hyprctl -j cua:status` should report `"state":"input_v3_candidate"`, `"configured":true`, and an input
-   transport that is ready.
-4. In Zig Bot, open **Local control**, choose **Enable local control (Beta)**, wait for **Ready**, then assign a bot
-   to **This computer**. Until the plugin is on, the card says how to turn it on, and **Try again** checks again.
+1. Install and start the AppImage as in
+   [Arch Linux and EndeavourOS](#arch-linux-and-endeavouros).
+2. Install `cua-driver-bin` and `cua-hyprland-plugin`. Turn the plugin on as the
+   [Cua Omarchy guide](https://cua.ai/docs/cua-sdk/guides/omarchy) describes. In
+   Lua that is `hl.config({plugin = {cua = {enabled = true}}})`, and in the older
+   syntax `plugin:cua:enabled = true`. Then run `hyprctl reload`.
+3. Check that `hyprctl -j cua:status` reports `"state":"input_v3_candidate"` and
+   `"configured":true`, with its input transport ready.
+4. In Zyn AI's **Local control** card, choose **Turn on local control (Beta)**,
+   wait for **Ready**, and assign a bot to **This computer**.
 
-How Zig Bot decides:
+Until the plugin is on, the card says "Needs a plugin" and links to the "Omarchy
+guide from Cua". **Try again** checks again. The card's meta line reads
+"Experimental · Omarchy (Hyprland) · Wayland".
 
-- It treats the session as Hyprland only when `HYPRLAND_INSTANCE_SIGNATURE` is set and `XDG_CURRENT_DESKTOP` (or
-  `XDG_SESSION_DESKTOP`) names Hyprland.
-- It reads the plugin's status with the system `/usr/bin/hyprctl -j cua:status` (never a `hyprctl` from `PATH`), with a
-  two-second limit, and treats anything other than a loaded, configured input build with a ready transport and a
-  matching Hyprland ABI as off. It checks again every time local control starts, so a plugin left stale by a Hyprland
-  update turns local control off instead of failing halfway.
-- It prefers Omarchy's own driver. The plugin is built against the exact system Hyprland and ships beside the
-  `cua-driver-bin` package, so that pair matches. Zig Bot never bundles the plugin, because plugins break on
-  Hyprland updates. This is the one exception to "only the bundled driver runs", and it is narrow:
-  - the driver must be the fixed path `/usr/bin/cua-driver`, owned by root and not writable by anyone else;
-  - `pacman -Qo` must say `cua-driver-bin` owns it (and owns its target, if it is a symlink);
-  - the package version must name the binary that answers `--version`, in the bundled driver's minor line at or above
-    the bundled patch release (0.63.3 or a later 0.63.x).
+How Zyn AI decides (`electron/cua-hyprland.cjs`):
 
-  That is the same root-owned package trust you already give the compositor. A user-installed copy or a `PATH`
-  lookup never qualifies. If any check fails, Zig Bot uses its bundled driver instead, started with
-  `CUA_DRIVER_RS_ENABLE_WAYLAND=1`.
+- The session counts as Hyprland only if `HYPRLAND_INSTANCE_SIGNATURE` is set
+  (matching `/^[\w.-]{1,200}$/`) and `XDG_CURRENT_DESKTOP` or
+  `XDG_SESSION_DESKTOP` names hyprland.
+- It runs `/usr/bin/hyprctl -j cua:status`, never one found on `PATH`, with a
+  two-second limit, on every start.
+- It is ready only if the plugin is loaded and configured, the state is
+  `input_v3_candidate`, the name is `cua-hyprland-plugin`, the input protocol is 3
+  or higher, the transport is ready and the ABI matches.
+- It prefers the system driver only if `/usr/bin/cua-driver` is owned by root and
+  not writable by others, `pacman -Qo` (`/usr/bin/pacman`) says `cua-driver-bin`
+  owns it (and its symlink target), and the package version names the binary
+  that answers `--version`, in the bundled minor line at or above 0.63.3.
+  Otherwise it uses the bundled driver with `CUA_DRIVER_RS_ENABLE_WAYLAND=1`.
+- It never bundles the plugin.
 
-What works, and what doesn't:
+What works: native Wayland apps that bind agent seats (GTK 3 and 4, Qt 6) take
+background clicks, typing, scrolls and drags, though Qt 6 refuses background
+keys. Chromium, Chrome and Electron apps bind only your seat, so background input
+is refused, and bots are told to open web pages in their own browser. XWayland
+windows, Unicode and IME input, several keyboard layouts and modified pointer
+gestures are outside the plugin's contract. An approved foreground action moves
+the keyboard focus and the pointer and does not put them back. Every action goes
+through approval.
 
-- Native Wayland apps that bind the agent seats (GTK 3 and 4, Qt 6) take background clicks, typing, scrolls and drags.
-  Qt 6 apps refuse background keys.
-- Chromium, Chrome and Electron apps bind only your seat, so the driver refuses background input to them. Bots are told
-  to open web pages in their own browser instead.
-- XWayland windows, Unicode and IME input, multiple keyboard layouts, and modified pointer gestures are outside
-  the plugin's input contract.
-- A foreground action you approve moves your keyboard focus and pointer, and does not put them back.
-- Every action still goes through Zig Bot's approval flow, the same as on Xorg.
-
-## Validate a package change
+## Check a package change
 
 ```sh
 pnpm typecheck
 pnpm test
 pnpm check:electron
-pnpm build:cua:linux          # networked, checksum-pinned staging
+pnpm build:cua:linux
 dbus-run-session -- xvfb-run -a pnpm smoke:cua-x11-input
-pnpm package:linux:offline    # CUA staging is offline; builder caches must already be available
+pnpm package:linux:offline
 pnpm verify:packages --platform linux
 node scripts/verify-linux-package.mjs
 pnpm smoke:linux-package
 ```
 
-The Linux verifier checks `.deb` metadata, desktop identity, the exact dormant Cua resource tree and provenance,
-SquashFS/DEB directory modes, runtime path policy, and matching binary hashes across all artifacts. The local smoke
-launches the unpacked app and AppImage without `--no-sandbox`; after a `0.1.7` in-place DEB upgrade
-(`scripts/smoke-deb-upgrade.mjs`) it can run against `/opt/Zig Bot/zigbot`. These lanes prove the embedded server and UI are
-usable while an optional Composio broker stalls, verify that an old local-control opt-in is cleared, and assert that
-no Cua executable starts on Xorg or simulated Wayland. Low-level runtime tests retain the future private-daemon
-contract without activating it in a packaged app. Only a real-seat acceptance matrix can authorize re-enablement.
+`pnpm build:cua:linux` needs the network and stages the driver against its pinned
+checksum. `pnpm package:linux:offline` stages it offline, so the builder caches
+must already exist. Also available are `pnpm smoke:deb-command` (give it the path
+of a `.deb`; it needs Docker or Podman) and `pnpm smoke:linux-update`.
+
+`scripts/verify-linux-package.mjs` checks the `.deb` metadata, the desktop
+identity, the dormant Cua resource tree and its provenance, the SquashFS and DEB
+folder modes, the runtime path policy, and that the binary hashes match across
+all artifacts. `pnpm smoke:linux-package` starts the unpacked app and the
+AppImage without `--no-sandbox`. It proves that the embedded server and the
+interface work while an optional Composio broker stalls, that an old local-control
+opt-in is cleared, and that no Cua executable starts on Xorg or on a simulated
+Wayland session. Only a real-seat acceptance matrix can allow Wayland to be turned
+on again.
 
 ## Troubleshooting
 
 ### An agent CLI is missing
 
-Run the CLI directly in a terminal, finish its sign-in flow, then restart Zig Bot. If it lives outside the
-common directories above, use `ZIGBOT_EXTRA_PATH` while testing and report the install location so it can be
-considered for automatic discovery.
+Run the CLI in a terminal, finish signing in, then restart Zyn AI. Use
+`ZYNAI_EXTRA_PATH` if the CLI lives in an unusual folder. Please report the
+install location so it can be added.
 
 ### A bot needs computer tools
 
-Choose **Cloud** (Boat) and add a Boat token in App Settings, or use Local VM. Linux **This computer** remains disabled
-on Wayland. On Xorg, enable it from the **Local control** card first.
+Choose **Cloud desktop** with your own VPS (see [byo-vps.md](byo-vps.md)) or
+**Private desktop**. **This computer** is disabled on Wayland. On Xorg, enable it
+from the **Local control** card first.
 
 ### Local control is not ready
 
-On Xorg, press **Try again** and use the reason shown in the card. The bundled package requires no manual driver
-installation or `chmod`; an upgraded DEB repairs its exact package-owned directory modes automatically. On Wayland,
-the card directs you to an Xorg session (**Ubuntu on Xorg** on Ubuntu) or, where none is offered, a cloud desktop,
-and intentionally offers no enable button.
+On Xorg, choose **Try again** and read the reason. Do not install a driver by hand
+or change modes with `chmod`. An upgraded `.deb` repairs the modes. On Wayland the
+card points you to an Xorg session or a cloud desktop and has no enable button.
 
 ### Screen preview does not start
 
-On Xorg, confirm the session has an active display with `echo "$XDG_SESSION_TYPE"`; it should print `x11`.
-On Wayland, confirm `xdg-desktop-portal` and the GNOME portal backend are running, then click **Try again** to
-open a new chooser. Cancelling or stopping sharing never causes an automatic second prompt.
+On Xorg, `echo "$XDG_SESSION_TYPE"` should print `x11`. On Wayland, confirm that
+`xdg-desktop-portal` and the GNOME portal backend are running, then choose **Try
+again**. Cancelling never triggers a second prompt.
 
 ### The AppImage does not start
 
-Confirm the executable bit and architecture:
-
 ```sh
-chmod +x ZigBot-*-x86_64.AppImage
-file ZigBot-*-x86_64.AppImage
+chmod +x ZynAI-*-x86_64.AppImage
+file ZynAI-*-x86_64.AppImage
 ```
 
-Run it from a terminal once to collect the startup output. Do not install `libfuse2` just for this AppImage; the
-package is built with the static runtime.
-
-If it prints `No suitable fusermount binary found on the $PATH` or `Cannot mount AppImage, please check your FUSE
-setup`, install the distribution's FUSE 3 package (`fuse3` on Ubuntu, Debian and Arch). If it then names a missing
-`lib*.so` file, install the desktop libraries listed under
-[Arch Linux and EndeavourOS](#arch-linux-and-endeavouros), or your distribution's packages for them.
+Run it from a terminal to see its messages. Do not install `libfuse2`. If it says
+"No suitable fusermount binary found on the $PATH" or "Cannot mount AppImage,
+please check your FUSE setup", install `fuse3` (Ubuntu, Debian and Arch). If a
+`lib*.so` file is missing, install the libraries listed under
+[Arch Linux and EndeavourOS](#arch-linux-and-endeavouros).
 
 ### A phone on the same Wi-Fi cannot pair
 
-On Same Wi-Fi the phone connects to this computer on TCP port 8810. A host firewall that drops incoming connections
-stops it, and the phone can only say it couldn't reach the computer. Omarchy turns on ufw with "deny incoming" by
-default; stock Ubuntu ships ufw turned off. While a pairing code is open, the pairing panel says when ufw is on and
-its rules, where they are readable without root, allow nothing on that port. Either turn on **Anywhere, through Zig Bot** (it needs no open port), or allow
-the port:
+The phone connects to TCP port 8810 on this computer (`ZYNAI_COMPANION_PORT`
+changes it). A host firewall that drops incoming connections blocks it, and the
+phone only says it could not reach the computer. Omarchy turns `ufw` on and denies
+incoming traffic, while stock Ubuntu ships it off. While a pairing code is open,
+the pairing panel tells you when `ufw` is on and no rule allows the port.
+
+Either turn on **Anywhere, through Zyn AI**, which needs no open port, or run:
 
 ```sh
 sudo ufw allow 8810/tcp
 ```
 
-The app never changes the firewall itself. If pairing still fails, check that the phone is not on a guest network
-or one with client isolation, which stops devices on the same Wi-Fi from reaching each other.
+Zyn AI never changes your firewall. Also check for a guest network or client
+isolation on your router.

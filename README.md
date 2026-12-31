@@ -1,2 +1,2 @@
-# zigbot-releases
-Zig Bot installers and update files
+# zyn-ai-releases
+Zyn AI installers and update files

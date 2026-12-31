@@ -1,514 +1,387 @@
-# Run Zig Bot from scripts and CI
+# Run Zyn AI from scripts and CI
 
-The `zigbot` command can drive a running workspace without a screen: set
-up a team from a file, give a bot a job, wait until it and every teammate it
-asked are done, and keep what they made. It works against the server on this
-computer or one somewhere else, and it is built for scripts, CI and other
-agents: every command can print one JSON document, and the exit code says how
-things went.
+The `zynai` command can drive a running workspace with no screen: this computer's, or a remote one. You can sign in, give a bot a job, wait for it, apply a team file, export the results, and branch on an exit code. Every command can print one JSON document.
+
+The command line is not published to npm. From a checkout, run `pnpm install` once, then type `pnpm zynai ...` wherever this page says `zynai` (the `zynai` script in `package.json` is `node --experimental-strip-types server/zynai.ts`).
+
+A first run, start to finish:
 
 ```sh
-pnpm install                     # the CLI is not on npm yet: run `pnpm zigbot` where this page says `zigbot`
-zigbot serve --no-pair &         # a workspace with no screen (or use your desktop app)
-zigbot engine set claude --key-env ANTHROPIC_API_KEY
-zigbot team apply launch-room.yaml
-zigbot run "Room Lead" "Rehearse the launch of https://example.com" --export ./rehearsal
+zynai serve --no-pair &
+zynai engine set claude --key-env ANTHROPIC_API_KEY
+zynai team apply launch-room.yaml
+zynai run "Room Lead" "Rehearse the launch of https://example.com" --export ./rehearsal
 ```
 
-`run` prints progress as it goes, then the Room Lead's final reply and the
-files it links, and writes everything to `./rehearsal`.
+`run` prints progress, then the final reply and the files it links to, and writes everything to the export folder.
 
 ## Sign in once
 
 ```sh
-zigbot login                     # the Zig Bot app on this computer
-zigbot login https://zigbot.example.com   # a Cloud or a server elsewhere
+zynai login                              # the app on this computer
+zynai login https://zynai.example.com   # a Cloud or another server
 ```
 
-`login` asks the server, and the person allows it with one click. On this
-computer the Zig Bot app shows a card, "A terminal wants to control Zig Bot",
-with a short code; the same code is printed in the terminal, so you allow the
-terminal you are looking at. For a Cloud or a server elsewhere your browser
-opens the server's page, where the same card waits (sign in there first if it
-asks). On a server you started yourself with `zigbot serve`, a command on
-the same computer is its owner, so `login` signs in without a card.
+A person has to allow the terminal. Nothing gets in for free.
 
-The sign-in lasts 30 days and renews while you use it. It is kept in the macOS
-Keychain, or on Linux and Windows in a file only you can read
-(`~/.config/zigbot/`), and it is never printed or taken on the command
-line. `--scope chat` signs in for chat only. Every command then goes to that
-server, with that sign-in, and the sign-in is sent only to the exact address
-it was made at.
+- On this computer the app shows a card titled "A terminal is asking to control Zyn AI". The terminal prints a short code that matches the one on the card.
+- For a Cloud or another server, your browser opens that server's page with the same card.
+- On a server you started with `zynai serve`, a command on the same computer is treated as its owner, and signs in with no card.
+
+The sign-in lasts 30 days without use and renews each time you use it (`ZYNAI_SESSION_TTL_DAYS`, default 30, read in `server/sessions.ts`). It is kept in the macOS Keychain or, on Linux and Windows, in a private file under `~/.config/zynai/` (`XDG_CONFIG_HOME` is honoured, see `server/headless/saved-servers.ts`). It is never printed and never taken on the command line. It is sent only to the exact address it was made for.
+
+`--scope all` (the default) gives full control. `--scope chat` gives chat only.
 
 | Command | What it does |
-|---|---|
-| `login [SERVER] [--scope chat] [--name NAME]` | Sign in (above); the server becomes the current one. |
-| `logout [NAME]` | End the sign-in on the server and remove it here. |
-| `whoami` | The server the commands go to, and who you are to it. |
-| `servers` | The servers you signed in to; `*` marks the current one. |
-| `use NAME` | Make another saved server the current one. |
+| --- | --- |
+| `login [SERVER] [--scope chat] [--name NAME]` | Signs this terminal in. |
+| `logout [NAME]` | Ends the sign-in on the server and removes it here. |
+| `whoami` | Shows which server commands go to, and who you are there. |
+| `servers` | Lists the servers you signed in to. A `*` marks the current one. |
+| `use NAME` | Makes a saved server the current one. |
 
-Nothing on the computer gets your access for free: a program, a web page or a
-bot can only ask, and only a person pressing Allow in the app (or in a browser
-signed in to the server) lets a terminal in.
-
-**Inside a bot's own shell** the command acts as that bot. It never uses your
-saved sign-in, and `login` refuses there. So one bot cannot delete or stop the
-others through your session by accident. It is not a wall against a bot with
-Full access, which runs as you.
+Inside a bot's own shell, the command acts as that bot. It never uses your saved sign-in, and `login` is refused there (`server/headless/bot-shell.ts`). This is not a wall against a bot that has Full access, because that bot runs as you.
 
 ## Which workspace, and as whom
 
-- `--url URL` or `ZIGBOT_URL`: a workspace somewhere else. `https://`
-  works anywhere; plain `http://` works only on this computer or a private
-  network (a LAN address, Tailscale's 100.x or `*.ts.net`, `*.local`).
-- `--port N` or `ZIGBOT_PORT`: this computer, on that port.
-- Otherwise the server you signed in to with `login`, or else the command
-  looks on this computer's usual ports (8799, 18799, 28799), as the desktop
-  app uses them.
+A command picks its server in this order:
 
-Without a sign-in, a command on this computer can read from the desktop app
-(`bots`, `status`, `messages`, `export`, `events`) but every change is refused
-until you run `zigbot login`. A server you started with `zigbot
-serve` treats a command on its own computer as its owner, and needs no
-sign-in. For scripts and CI, a token in a file works anywhere:
+1. `--url URL` or `ZYNAI_URL`. HTTPS works anywhere. Plain `http` works only on this computer or a private network: a LAN address, a Tailscale `100.x` address or `*.ts.net` name, or a `*.local` name.
+2. `--port N` or `ZYNAI_PORT`.
+3. The server you signed in to with `login`.
+4. The usual local ports, 8799, 18799 and 28799 (`LOCAL_PORTS` in `server/headless/client.ts`).
 
-```sh
-zigbot connect https://zigbot.example.com --code 7KQ2-M9XD-H4TP --out ~/.zigbot-token
-zigbot doctor --url https://zigbot.example.com --token-file ~/.zigbot-token
-```
+Without a sign-in, a command on this computer can read from the desktop app (bots, status, messages, export, events). Every change is refused until you run `zynai login`. A server started with `zynai serve` treats a command on its own computer as the owner.
 
-`connect` also takes the whole link the server printed
-(`https://zigbot.example.com/pair#code=…`), so `--code` can be left out then.
-Make the pairing code in the app's Settings → Devices, or on a server
-with `zigbot pair` (add `--client --ttl 24h` for a chat-only code that
-stays open up to a day; a code works once). On a server you started with
-`zigbot serve`, `connect` makes the code itself (`--client` gives a token
-that can chat but not change settings). The token goes to a file only
-you can read, and is never printed. Pass it with `--token-file FILE` or
-`ZIGBOT_TOKEN`; there is no `--token` flag, because a command line can be
-read by other programs. A token is never sent while the command is still
-looking for a server: with a token, name the server.
+### Tokens for CI
 
-For CI, make an access token that ends on a date you choose:
+A CI job cannot press Allow. Give it a token instead:
 
 ```sh
-zigbot token create "Nightly CI" --scope client --expires 90d --out ci-token   # on the server, or with an admin token
-zigbot token list                     # name, scope, end date, last used (never the token)
-zigbot token revoke ID                # it stops working at once
+zynai connect https://zynai.example.com --code 7KQ2-M9XD-H4TP --out ~/.zynai-token
+zynai doctor --url https://zynai.example.com --token-file ~/.zynai-token
 ```
 
-A `login` or `connect` session renews itself while it is used, up to 180 days; an access
-token never renews and ends on its date. `--expires` is at most the server's
-session limit (180 days unless `ZIGBOT_SESSION_MAX_DAYS` says otherwise), and
-`--scope client`, the default, can chat and answer approvals but not change
-settings. Tokens are listed and revoked like any session (`zigbot
-sessions`, and Settings), and the token itself is written only to `--out`.
+`connect` also accepts the whole pair link, such as `https://zynai.example.com/pair#code=...`. Make the code in Settings > Devices (the page is titled "Devices"), or on a server with `zynai pair`. A code works once. `pair --ttl` sets how long it lasts, up to 24 hours. `pair --phone` makes a chat-only code. On a server started with `zynai serve`, `connect` makes the code itself, and `--client` gives chat without settings.
+
+The token is written to a file only you can read and is never printed. Pass it with `--token-file FILE` or `ZYNAI_TOKEN`. There is no `--token` flag, because command lines can be read by other users. A token is never sent while the command is still looking for a server, so always name the server.
+
+To mint a token on a server you already control:
+
+```sh
+zynai token create "Nightly CI" --scope client --expires 90d --out ci-token
+zynai token list
+zynai token revoke ID
+```
+
+- `--scope` is `client` (the default: chat and approvals, no settings) or `admin`.
+- `token list` shows each token's name, scope, end date and last use, never the token.
+- Sessions made by `login` and `connect` renew for up to 180 days (`ZYNAI_SESSION_MAX_DAYS`). Access tokens never renew, and `--expires` cannot go past the server's session limit.
+- `zynai devices` lists paired devices, and `zynai devices revoke ID` signs one out.
 
 ## Output and exit codes
 
-Without `--json` you get plain lines. With `--json` you get exactly one JSON
-document on stdout, a failure included (`{ "ok": false, "error", "hint",
-"exitCode" }`). Progress goes to stderr as one JSON object per line; `--quiet`
-drops it. Everything printed, either way, has secrets removed (the same
-redaction the transcript uses). Durations are written `90`, `90s`, `5m`, `2h` or `30d`.
+Without `--json`, commands print plain lines. With `--json` they print exactly one JSON document on standard output, failures included: `{ok: false, error, hint, exitCode}`. Progress goes to standard error as one JSON object per line, and `--quiet` drops it. Secrets are hidden everywhere.
 
-| Exit code | Meaning |
-|---|---|
-| 0 | Done |
-| 1 | Failed, stopped or stalled, or you answered no |
-| 2 | The command line or a file is wrong, or a script left out `--yes` |
-| 3 | Someone must answer (a question or an approval card) |
-| 4 | Needs you signed in (`zigbot login`); for `run` and `wait`, also timed out (the work keeps running) |
-| 5 | Not allowed, cannot reach the server, or the server is too old |
-| 6 | Busy (stop it first); for `team apply --check`, it found changes |
-| 7 | Not found; for `doctor --host`, this machine is missing something the server needs |
-| 8 | `doctor --data`: the data folder has a problem left (after `--fix`, one it could not repair) |
-| 130 | Ctrl-C (the work keeps running) |
+Durations are written as `90`, `90s`, `5m`, `2h` or `30d`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done. |
+| 1 | Failed, stopped or stalled, or the answer was no. |
+| 2 | Usage error, or a script left out `--yes`. |
+| 3 | Someone must answer (a question or an approval card). |
+| 4 | Needs a login. For `run` and `wait`, also a timeout (the work keeps running). |
+| 5 | Not allowed, unreachable, or the server is too old. |
+| 6 | Busy or a conflict. For `team apply --check`, changes were found. |
+| 7 | Not found. For `doctor --host`, the machine is missing something. |
+| 8 | `doctor --data` found a problem it did not fix. |
+| 130 | Ctrl-C (the work keeps running). |
 
 ## Commands
 
-Run `zigbot help VERB` for any of these. A TARGET is a bot or room by
-name or id, or `--bot ID`, `--channel ID` or `--thread ID`; `--task ID` picks
-one of its conversations.
+`TARGET` is a bot or room by name or id, or `--bot ID`, `--channel ID` or `--thread ID`. `--task ID` picks one conversation. `BOTS` is names or ids, `--team NAME` or `--all`. Message text is the next word, `--text TEXT`, `--message-file FILE`, or `-` for standard input.
 
 | Command | What it does |
-|---|---|
-| `doctor [--wait 2m]` | Checks the server answers, is new enough, who you are to it (and when your session expires), that an engine is ready, and whether bots have a browser. On a shared server without a session (`docker compose exec omb zigbot doctor`), it learns only how many engines are ready, not which (`GET /api/health/engines`). |
-| `doctor --host` | Checks this Linux machine can run the server and the bots' sandbox (below). |
-| `doctor --data [--fix] [--data-dir DIR]` | Checks this computer's data folder without the server; `--fix` applies the repairs that cannot lose data, while no server uses it ([self-hosting](self-hosting.md#the-doctor-checking-and-repairing-the-data)). |
-| `status` | Every bot at a glance: working, waiting on you, waiting on teammates, paused, failed or idle, with its computer and team. |
-| `bots`, `channels`, `models` | Your bots and what each is doing, your rooms, the engines and the models each offers. |
-| `bots get BOT` | One bot: its team, state, computer, model, approvals and conversations. |
-| `bots delete BOTS` | Deletes bots with their conversations (below). The Zig Bot bot and a busy bot are refused. |
-| `bots pause BOTS`, `bots resume BOTS` | Pauses bots: their work stops and nothing new starts, across restarts, until resumed. `--team` pauses the team itself, so bots added to it later are paused too; `--all` pauses every bot. |
-| `stop BOTS` (or `bots stop`) | Stops the work these bots are doing now, and pauses nothing: a new message or routine starts them again. |
-| `threads list BOT`, `threads clear BOT`, `threads delete BOT THREAD…` | A bot's conversations; `clear` deletes all of them and the bot starts one new, empty one. A conversation that is working is kept. |
-| `threads archive BOT THREAD…`, `threads unarchive BOT THREAD…` | Archives conversations by id, as the app's Archive does, or brings them back. `threads list` marks archived ones. |
-| `computers list`, `computers start BOT`, `computers sleep BOT` | Where each bot works and its cloud computer's state; create or wake a bot's cloud computer (the bot must be set to Cloud computer), or put it to sleep. |
-| `messages TARGET [--limit 30]` | The latest messages of a conversation. |
-| `send TARGET TEXT` | Sends one message and returns at once, to the conversation the bot or room has open. `--task new` starts a new conversation for it (`--title` names it, else the message's first line), and `--task ID` picks one. It says which conversation it went to. `--send-id ID` makes a retry safe: the same id never sends twice. |
-| `run TARGET TEXT` | Gives a bot or room one job and waits until it is done (below). |
-| `wait TARGET` | Waits on work already running. |
-| `interrupt TARGET [--tree]` | Presses Stop. `--tree` also stops every teammate still working on its job, in that teammate's own conversation. |
-| `export TARGET --out DIR` | Writes a conversation's job to a folder (below). |
-| `events` | The server's live events as JSON lines (below). |
-| `team apply FILE`, `team export --out FILE` | Makes the workspace match a team file, or writes one (below). |
-| `engine set KIND`, `engine list` | Gives the workspace an engine key without a screen (below). |
-| `connect [URL]` | Gets a token for a workspace elsewhere. |
-| `token create NAME`, `token list`, `token revoke ID` | Access tokens for CI that end on their date (above). |
-| `new-bot`, `new-channel`, `set-model`, `edit` | Make a bot or a room, change a bot's model, rewrite an earlier message. |
-| `mcp` | The Zig Bot MCP server on stdin and stdout ([docs/mcp-server.md](mcp-server.md)). |
+| --- | --- |
+| `doctor [--wait 2m]` | Checks the server answers, its version, who you are and when your session ends, that an engine is ready, and whether bots have a browser. |
+| `doctor --host` | Checks a Linux machine before you install a server. See below. |
+| `doctor --data [--fix] [--data-dir DIR]` | Checks a data folder with no server running. See [self-hosting.md](self-hosting.md). |
+| `status` | Every bot at a glance. |
+| `bots`, `channels`, `models` | Lists bots, rooms, and the models each engine offers. |
+| `bots get BOT` | One bot in detail. |
+| `bots delete BOTS` | Deletes bots with their conversations and files. |
+| `bots pause BOTS` / `bots resume BOTS` | Pauses or resumes. With `--team`, pauses the team itself. |
+| `stop BOTS` (or `bots stop`) | Stops work now. Pauses nothing. |
+| `threads list\|clear\|delete\|archive\|unarchive BOT [THREAD...]` | Manages a bot's conversations. |
+| `messages TARGET [--limit 30]` | The latest messages (1 to 200). |
+| `send TARGET TEXT [--task new\|current\|ID] [--title T] [--send-id ID] [--dry-run]` | Sends one message and returns at once. |
+| `send-channel ROOM TEXT` | Like `send`, for rooms only. |
+| `run`, `wait` | Give a job and wait for it. See below. |
+| `interrupt TARGET [--tree]` | Presses Stop. |
+| `export`, `events` | Write results, or stream events. See below. |
+| `team apply FILE`, `team export` | Apply or write a team file. |
+| `engine set`, `engine list` | Engine keys with no screen. |
+| `connect [URL]`, `token create\|list\|revoke` | Tokens for scripts. |
+| `new-bot NAME [--title T] [--team T] [--model INSTANCE/MODEL \| --instance I --model M] [--effort E]` | Makes a bot. |
+| `new-channel NAME --members A,B [--team T]` | Makes a room. |
+| `set-model BOT --model INSTANCE/MODEL [--effort E] [--task ID]` | Changes a bot's model, or one conversation's. |
+| `edit BOT --message ID TEXT [--task ID]` | Rewrites an earlier message. The bot answers again from there. |
+| `mcp` | Serves Zyn AI as an MCP server on standard input and output. See [mcp-server.md](mcp-server.md). |
 
-The message for `send` and `run` can be the next word, `--text TEXT`,
-`--message-file FILE`, or `-` to read it from stdin.
+The shell on a shared server may not hold a session. For example `docker compose exec zynai zynai doctor` runs inside the Compose service, which is named `zynai` in `compose.yaml`. With no session, `doctor` can only learn how many engines are ready, through `GET /api/health/engines`.
 
-For a script that opens a new conversation, choose one `--send-id` per work item.
-Retry with the same caller, bot or room, message and ID. As long as the conversation
-still exists, `send --task new` and `run` reuse it, even after a server restart.
-If an older server creates the conversation without recording the ID, the CLI
-stops before sending. Retry with the printed `--task ID` and the same `--send-id`.
+### Sending safely
 
-BOTS is one or more bot names or ids, `--team NAME`, or `--all`. The commands
-that delete or stop many things (`bots delete`, `threads clear`, `threads
-delete`, `stop --all`) first print exactly what they would touch, then ask. A
-script passes `--yes` instead (without it they exit 2), and `--dry-run` only
-prints the list. They need a named server: the one you signed in to, or
-`--url`/`--port`. There is no flag that skips a permission or an approval.
+`send` returns at once, to the conversation the bot or room has open. `--task new` starts a new conversation, titled by `--title` or the first line of the message.
 
-```text
-$ zigbot bots delete --team QA --dry-run
-Would delete 3 bots on "Studio" (http://127.0.0.1:8799), with their conversations and files:
-  QA Tester 3 (35d41705…), team QA
-  QA Tester 2 (53cbe304…), team QA
-  QA Tester 1 (2edb5834…), team QA
+To make retries safe, pick one `--send-id` per piece of work. Retry with the same caller, bot or room, message and ID. `send --task new` and `run` reuse the conversation they made, even after a server restart. If an older server makes the conversation without recording the ID, the command stops before sending. Retry with the `--task ID` it prints and the same `--send-id`.
+
+### Destructive commands
+
+`bots delete`, `threads clear`, `threads delete` and `stop --all` first print exactly what they will touch, then ask. A script passes `--yes`, or the command exits with 2. `--dry-run` only prints the list. They need a named server: the one you signed in to, or `--url` or `--port`. No flag skips a permission or an approval.
+
+```
+$ zynai bots delete --team QA --dry-run
+Would delete 3 bots on "Staging" (http://127.0.0.1:8799), with their conversations and files:
+  Checker (a1b2c3), team QA
+  Scout (d4e5f6), team QA
+  Triage (0718ab), team QA
 Nothing was changed (--dry-run).
 ```
 
-## doctor --host
+## Check a Linux machine before installing a server
 
-Before you install a server, check the machine it will run on:
+`zynai doctor --host` (code: `server/headless/host-doctor.ts`) looks at a Linux machine and changes nothing. On macOS and Windows it says it checks Linux servers and exits 7.
 
-```text
-$ sudo zigbot doctor --host --data-dir /srv/mausbot
-ok    Ubuntu 24.04.1 LTS, kernel 6.8.0-45-generic
-ok    x86_64
-ok    Docker 27.3.1
-FAIL  Bot sandbox: AppArmor blocks unprivileged user namespaces
-      fix: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0   (and put it in /etc/sysctl.d/ to keep it after a reboot)
-ok    seccomp is available
-ok    cgroup v2
-ok    412 GB free for /srv/mausbot
-warn  /srv/mausbot is not on an encrypted disk
-      fix: use LUKS full-disk encryption, unless your provider encrypts the disk at rest
-ok    8 CPUs, 31 GB memory (a team of 20 needs 8 CPUs and 16 GB)
-ok    Port 8799 is free for the server
+| Check | Result |
+| --- | --- |
+| System | Ubuntu 24.04, Ubuntu 22.04 and Debian 12 are tested. Others give a warning. |
+| Architecture | x86_64 passes. arm64 warns: the server runs, but a self-hosted Team server is x86_64 only. Anything else fails. |
+| Docker or Podman | The daemon must be reachable. |
+| Unprivileged user namespaces | Looks at AppArmor's `kernel.apparmor_restrict_unprivileged_userns`, `unprivileged_userns_clone` and `max_user_namespaces`, and gives the fix commands. |
+| seccomp, cgroup v2 | Must be available. |
+| Disk for the data folder | Fails under 10 GB and warns under 100 GB for a Team server. The folder is `--data-dir`, else `ZYNAI_DATA_DIR`, else `~/.zynai`. |
+| Disk encryption | A warning, with LUKS advice. |
+| CPUs and memory | Fails under 2 GB. Warns under 4 CPUs or 8 GB for a Team server. A team of 20 needs 8 CPUs and 16 GB. |
+| Server port | `--port`, else `ZYNAI_PORT`, else 8799. |
+| Ports 80 and 443 | A failure when taken and you pass `--domain HOST`. Otherwise a warning. |
+| Clock | Signed requests allow 300 seconds of drift from network time. |
+
+On a server that runs Zyn AI's connector, it also runs `docker exec zynai-connector zynai-connector probe --json` and lists any failures. The home runs under its own AppArmor profile, so the server-wide switch can stay on.
+
+A problem exits with 7 and prints `fix:` on the next line. Warnings do not fail. With `--json` the document is `{ ok, problems, warnings, checks: [{id, status, message, fix}] }`.
+
+```
 ok    Ports 80 and 443 are free
 ok    Clock is within 1 s of network time (signed requests allow 300 s)
-1 problem, 1 warning.
+FAIL  4 GB free for /srv/zynai
+      fix: free some space: the server needs at least 10 GB
+1 problem.
 ```
 
-It checks the system (Ubuntu 24.04 or 22.04, or Debian 12, are the ones we
-test), the processor (x86_64; arm64 runs a server but not a self-hosted Team
-server), Docker or Podman, that unprivileged user namespaces are allowed (the
-AppArmor and Debian switches), seccomp, cgroup v2, free disk for the data
-folder (`--data-dir`, else `ZIGBOT_DATA_DIR` or `~/.zigbot`: at least 10 GB,
-and 100 GB for a Team server), disk encryption, CPUs and memory (a Team needs
-4 CPUs and 8 GB), the server's port (`--port`, else 8799), ports 80 and 443
-(required with `--domain HOST`, else only a warning), and the clock against
-network time (signed requests allow 300 seconds). It changes nothing.
+The exact wording of the lines depends on the machine.
 
-On a server that runs Zig Bot's own connector (a team on its own server), it
-also asks the connector for its checks (`zigbot-connector probe --json`,
-which starts the bots' box once under the home's own security settings) and
-lists any that fail. There the home runs under its own AppArmor profile, so
-AppArmor's server-wide switch can stay on: the user-namespace check passes
-when the connector's box check does, and otherwise says to run the install
-command again.
-
-A problem fails the check (exit 7) and says its fix on the next line; a
-warning does not. `--json` prints `{ ok, problems, warnings, checks: [{ id,
-status, message, fix }] }`. On macOS and Windows it says it checks Linux
-servers, and exits 7.
-
-## run and wait
+## Run a job and wait for it
 
 ```sh
-zigbot run "Room Lead" --message-file brief.md --timeout 45m --on-input exit --export ./out
+zynai run "Room Lead" --message-file brief.md --timeout 45m --on-input exit --export ./out
 ```
 
-`run` starts a new conversation (titled by `--title` or the message's first
-line) unless `--task current` or `--task ID` says otherwise, sends the message
-once, and waits for the whole job: the bot's own turn and every piece of work
-it handed to a teammate, and theirs in turn. Its first progress line names the
-conversation and when the job began (`since`), so a later `zigbot wait
---thread ID --since MS` can pick the same job up again.
+`run` starts a new conversation (titled by `--title`, or the first line), unless you pass `--task current` or `--task ID`. It sends the message once and waits for the whole job: the bot's turn plus every piece it handed off, all the way down. The first progress line names the conversation and a `since` time, so you can come back with `zynai wait --thread ID --since MS`.
 
-- `--wait job` (the default) waits for the bot and every teammate; `--wait turn`
-  only for the bot's own turn; `--wait none` sends and returns.
-- `--on-input exit` (the default) stops waiting with exit 3 when someone must
-  answer; `wait` keeps waiting for the answer; `stop` stops the job.
-- `--on-timeout leave` (the default) leaves the work running; `stop` stops it.
-- `--strict` fails the run (exit 1) if any teammate's part failed, even when
-  the bot finished.
-- `--export DIR` writes the job to `DIR` once it is done. `DIR` must be new or
-  empty, and that is checked before anything is sent; `--force` writes into a
-  folder that already has files.
+| Option | Values |
+| --- | --- |
+| `--wait` | `job` (default), `turn` or `none`. |
+| `--on-input` | `exit` (default, exit 3), `wait` or `stop`. |
+| `--on-timeout` | `leave` (default) or `stop`. |
+| `--strict` | Exit 1 if any teammate's part failed. |
+| `--export DIR` | The folder must be new or empty, and is checked before anything is sent. `--force` allows a non-empty one. |
+| `--timeout` | Default 30m. |
 
-A teammate the bot sent a one-way notice to, or one still working after the
-bot was stopped, does not hold the job open: nobody is waiting on it. A
-message no turn ran for at all (a room set to answer mentions, sent a message
-that names nobody; a queued message removed before its turn) is not a job
-done: `run` ends with `state: "idle"` and exit 1.
+Teammates that only send a one-way notice, and teammates still working after a stop, do not hold the job open. A message that no turn ran for ends with `state: idle` and exit 1. That happens, for example, when a room answers only mentions and the message names nobody, or when a queued message was removed.
 
-With `--json` the result carries the job's `state` (`completed`, `idle`,
-`needs-input`, `failed`, `stalled` or `timed-out`), which the exit code
-follows (`idle` after `run` is exit 1, as above), the job tree, the final
-reply and the files it links. Its `status`
-keeps the words MCP clients already read: `settled` there only says the
-conversation stopped working, so a lead whose work failed is `settled` with
-`state: "failed"` and exit 1.
+`--json` carries a `state` (`completed`, `idle`, `needs-input`, `failed`, `stalled` or `timed-out`), the job tree, the final reply and the linked files. `status` keeps the older MCP words: "settled" means the conversation stopped working, and a failed lead is settled with state `failed` and exit 1.
 
-`wait TARGET` takes the same options. If nothing is running it returns at
-once with exit 0. `--for turn` waits only for the conversation's own turn.
-`--since MS` (the number `run` prints, and puts in its "wait again" line)
-keeps watching the same job: if it ended while nobody was watching, `wait`
-says how it ended instead of "nothing is running". Ctrl-C prints that line too.
-If the server drops for a moment (a restart, a proxy in front of it), `run`
-and `wait` keep asking for the same job until their time runs out; a refusal
-(an expired token) ends them with exit 5 at once.
+`wait TARGET` takes the same options, plus `--for job|turn` and `--since MS`. If nothing is running it exits 0 at once, unless `--since` shows the work ended meanwhile. Dropped server connections are retried until the timeout. A refusal, such as an expired token, ends with exit 5.
 
-Stopping a job (`interrupt --tree`, `--on-input stop`, `--on-timeout stop`)
-presses Stop in its conversation, which ends everything it handed out:
-teammates mid-turn, what they handed on, and work that never started. If a
-teammate's own conversation still holds part of it after that (a turn still
-running, waiting on its own teammates, parked on an answer, or about to run
-again), Stop is pressed there too. `stopped` (`teammates` for `interrupt
---tree`) lists each teammate task that was at work and ended; work that never
-started is dropped without being listed.
+Stopping (`interrupt --tree`, `--on-input stop` or `--on-timeout stop`) presses Stop in the job's conversation and in every teammate conversation that still holds part of it. The result lists the teammate tasks that were at work, under `stopped` (or `teammates` for `interrupt --tree`).
 
-The waiting is done by the server: each request is held until the job
-changes, so a long wait costs one request at a time, not a poll loop. The
-same answer is available to anyone: `GET /api/threads/:id/job` (add
-`wait=MS&version=V` to hold it until the job changes from the version you
-have).
+Waiting happens on the server. `GET /api/threads/:id/job` returns the job, and `wait=MS&version=V` holds the request until it changes (`server/routes/jobs.ts`).
 
-## export
+## Export the results
 
 ```sh
-zigbot export "Room Lead" --out ./rehearsal          # its current conversation
-zigbot export --thread 3f2a… --out ./rehearsal --root ROOT_ID
+zynai export "Room Lead" --out ./rehearsal
+zynai export --thread ID --out DIR --root ROOT_ID
 ```
 
-| Written | What it holds |
-|---|---|
-| `manifest.json` | What was written, and anything skipped and why |
-| `job.json` | The job tree: every piece of work, who did it, how it ended and what it said |
-| `transcripts/` | Every conversation of the job, as `.json` and `.md`, secrets removed, at most 2,000 messages each |
-| `files/` | The files the replies link to or attach (a report, screenshots), per conversation |
-| `screens/` | Screen captures the server kept |
+The folder gets:
 
-Each file is fetched under its own reply's permission, exactly as the app
-opens a link; a link to something outside that conversation's folders is
-skipped and listed in `manifest.json`. A reply that links a folder brings the
-files directly in it. Limits: `--max-files 200`, `--max-screens 100`,
-`--max-bytes 500MB` (counted on what is written, so a file that runs past it
-is skipped). A folder with files in it is refused unless `--force`, which
-replaces what an earlier export wrote there: the files its `manifest.json`
-lists are removed first, and nothing else in the folder is touched.
+- `manifest.json`: what was written, and what was skipped and why.
+- `job.json`: the job tree.
+- `transcripts/`: a `.json` and a `.md` for each conversation, with secrets removed, at most 2,000 messages each.
+- `files/`: files linked or attached by replies.
+- `screens/`: screen captures.
 
-## events
+Each file is fetched under its reply's own permission. Links outside that conversation's folders are skipped and listed in `manifest.json`. A linked folder brings its direct files.
+
+The limits are `--max-files 200`, `--max-screens 100` and `--max-bytes 500MB` (counted on bytes written). `--since MS` limits the export to newer messages. A folder that is not empty is refused unless you pass `--force`, which replaces what an earlier export wrote: the files its `manifest.json` lists are removed first, and nothing else is touched.
+
+## Stream events
 
 ```sh
-zigbot events --job 3f2a… --until-settled > events.jsonl
+zynai events --job 3f2a... --until-settled > events.jsonl
 ```
 
-One JSON line per event: messages as they are written and changed, threads,
-bots and rooms. `--kind` names the kinds to print instead of those
-(`--kind message,runtime` is messages and token-level events); `--screens`
-adds live screen frames. `--thread ID` (repeatable) keeps one conversation's
-events; `--job ID` follows every conversation of that job as it grows, and
-`--until-settled` ends when the job does, with its exit code. After a dropped
-connection it resumes from where it was; the server's first line says whether
-it could (`"resumed": false` means read the state again). A refusal (an
-expired token, a missing scope) ends it with exit 5 instead. The output is
-always JSON lines; `--jsonl` is accepted and changes nothing. A tool step's
-output longer than 1,000 characters arrives as its first 1,000 with
-`"clipped": true` on the tool, as conversation pages carry it.
+This prints one JSON line per event (messages, threads, bots, rooms).
 
-## engine
+- `--kind K,...` filters by kind, for example `message,runtime`.
+- `--screens` adds live frames.
+- `--thread ID` can be repeated.
+- `--job ID` follows every conversation of the job.
+- `--until-settled` ends with the job's exit code.
+- `--since CURSOR` starts after a given point.
+
+A dropped connection resumes by itself. If it could not resume cleanly, the first line says `"resumed": false`. A refusal exits with 5. `--jsonl` is accepted and does nothing. Tool output longer than 1,000 characters arrives clipped, with `"clipped": true`.
+
+## Set engine keys
 
 ```sh
-zigbot engine set claude --key-env ANTHROPIC_API_KEY --base-url https://gateway.example.com --install
-zigbot engine list
+zynai engine set claude --key-env ANTHROPIC_API_KEY --base-url https://gateway.example.com --install
+zynai engine list
 ```
 
-KIND is `claude`, `openai`, `openrouter`, `openai-compatible` (needs
-`--base-url`), `xai`, `groq`, `greenference`, `modelgo`, `mistral` or `cerebras`. The key comes from an
-environment variable (`--key-env`) or a file (`--key-file`), is written once
-through the same setting the Settings screen uses, and is never printed or
-read back. An engine that already has a key is left alone unless `--rotate`,
-so a script can run this on every start. The server never shows the address
-of a key it has, so on such an engine a different `--base-url` is not written
-either (it says so): `--rotate` writes both. For `claude`, the key runs every
-Claude bot (engine `claude`); `--only-claude-api` keeps it to "Claude (API
-key)" bots (engine `claudeApi`). `--install` installs the engine's command if
-it is missing, and waits for the install to finish (minutes on a fresh
-machine). Changing keys needs a session with full access.
+`KIND` is one of `claude`, `openai`, `openrouter`, `openai-compatible` (needs `--base-url`), `xai`, `groq`, `greenference`, `modelgo`, `mistral` and `cerebras`.
+
+Give the key with `--key-env VAR` or `--key-file FILE`. It is written once, through the same setting Settings uses, and never printed or read back. An engine that already has a key is left alone unless you pass `--rotate`. A different `--base-url` on such an engine is not written either, and `--rotate` writes both. For `claude`, the key runs every Claude bot (engine `claude`). With `--only-claude-api` it runs only the "Claude (API key)" bots (engine `claudeApi`). `--install` installs the engine's command if it is missing and waits. `--dry-run` shows what would change. Changing keys needs a full-access session.
 
 ## The team file
 
-A team file says what the workspace should have: teams and their briefs, bots
-with their standing instructions, models, approval levels and computers,
-skills, rooms, and the engines they run on. Write it in YAML or JSON.
+A team file is YAML or JSON that describes teams and their briefs, bots (soul, model, approval, computer), skills, rooms and engines. `zynai team apply` makes the workspace match it.
 
 ```sh
-zigbot team apply launch-room.yaml             # plan, then apply
-zigbot team apply launch-room.yaml --dry-run   # only the plan
-zigbot team apply launch-room.yaml --check     # exit 6 if anything would change (CI)
-zigbot team export --team "Launch Room" --out exported.yaml
+zynai team apply launch-room.yaml
+zynai team apply launch-room.yaml --check
+zynai team export --team "Launch Room" --out exported.yaml
 ```
 
-Apply prints its plan, then makes the changes:
+`apply` prints a plan, then makes the changes. Its options:
 
-```text
-team "Launch Room": create · brief set (5 lines)
-bot "Room Lead": create (Chief of Launch Room · claude/claude-sonnet-5-5 · Full access · computer local)
-bot "Priya": update title "Buyer" → "Skeptical procurement manager"; soul 3 lines changed
-bot "Old visitor": not in file (kept; --prune deletes it)
-Plan: 6 to create, 1 to change, 0 unchanged, 0 to delete.
-Applied: 6 created, 1 changed, 0 deleted.
+- `--dry-run` prints the plan only.
+- `--check` also only plans, and exits 6 if anything would change.
+- `--prune` allows deletes (see below).
+- `--rotate-secrets` writes engine keys and secret base URLs again.
+- `--wait-idle 2m` is how long to wait for a bot that is mid-turn.
+
+An example of the closing lines:
+
+```
+team "Launch Room": create
+bot "Room Lead": create
+bot "Priya": create
+Plan: 3 to create, 0 to change, 0 unchanged, 0 to delete.
+Applied: 3 created, 0 changed, 0 deleted.
 ```
 
-Run it again and it prints `No changes.` and sends nothing: it compares the
-file with what the server holds, field by field. Bots are matched by name (any
-case), or by `was:` when you rename one; of two bots with one name, the one
-already in the file's team. A rename onto a name another bot has is refused.
-A field the file leaves out is left as it is (a new `model` on the same engine
-keeps the bot's effort). Teams are never deleted, nor skills the file does not
-list. Bots and rooms a team no longer lists are deleted only with `--prune`,
-and only in a team marked `prune: true`. Apply is not atomic: if a step is
-refused it stops, says what it had already done, and exits 1; applying again
-carries on. A bot that is in the middle of a turn is changed once it is idle,
-waiting up to `--wait-idle` (2 minutes) and then reporting it.
+Running the same file again prints `No changes.`
 
-Every change goes through the same requests the app makes, with the same
-checks. Apply adds no confirmations of its own: where the server needs one
-(Auto on this computer, a Chief's access to other teams), the file saying so
-is the confirmation.
+`team export` writes `.yaml` or `.json`, with skills as `SKILL.md` files beside it. Engine keys become `{ env: SET_ME }` placeholders. Secrets inside souls, briefs and skills are replaced with `«redacted N chars»`, and `apply` leaves a field that carries that mark untouched.
+
+How apply decides:
+
+- Bots match by name (not case-sensitive), or by `was:` for a rename. A rename onto an existing name is refused.
+- A field you leave out is left untouched.
+- Teams and skills you do not list are never deleted.
+- Bots and rooms that a team no longer lists are deleted only with `--prune`, and only in a team marked `prune: true`.
+- Apply is not atomic. If it stops part way, it reports and exits 1, and applying again carries on.
+- A bot in the middle of a turn is changed once it is idle, waiting up to `--wait-idle`.
+- There are no extra confirmations. Where the server would ask (Auto on this computer, a Chief's access to other teams), the file that says so counts as the answer.
 
 ### Fields
 
+The schema is in `server/headless/team-file.ts`. A secret is `{ env: NAME }` or `{ file: PATH }`. A key written straight into the file is refused.
+
 ```yaml
-version: 1                                  # required
-engines:                                    # optional; needs full access
-  claude: { key: SECRET, baseUrl: URL | SECRET, everyClaudeBot: true, install: false }
-  openai | openrouter | xai | groq | greenference | modelgo | mistral | cerebras: { key: SECRET }
-  openaiCompatible: { key: SECRET, baseUrl: URL | SECRET }
-  # SECRET is { env: NAME } or { file: PATH }. A key written in the file is refused.
-defaults: BOT FIELDS                        # every bot gets these unless it sets its own
+version: 1                      # required
+engines:
+  claude: { key: SECRET, baseUrl: URL-or-SECRET, everyClaudeBot: true, install: true }
+  openai: { key: SECRET }       # also openrouter, xai, groq, greenference, modelgo, mistral, cerebras
+  openaiCompatible: { key: SECRET, baseUrl: URL-or-SECRET }
+defaults: { }                   # any bot field, applied to every bot
 teams:
-  - name: Launch Room                       # 1-60 characters
-    brief: TEXT | { file: PATH }            # the team's shared instructions
-    prune: false                            # --prune may delete its bots and rooms the file leaves out
-bots:                                       # at least one
-  - name: Room Lead                         # 1-100 characters, unique
-    was: Old name                           # rename that bot instead of making a new one
-    team: Launch Room
-    title: Launch rehearsal lead
+  - name: NAME                  # 1 to 60 characters
+    brief: TEXT-or-{file: PATH}
+    prune: true
+bots:                           # at least one
+  - name: NAME                  # 1 to 100 characters, unique
+    was: OLD NAME
+    team: TEAM
+    title: TEXT
     description: TEXT
-    chief: true                             # Chief of Staff of its team (one per team); false removes it
-    manages: [Support]                      # other teams this Chief is also in charge of (every bot reaches every bot anyway)
-    soul: TEXT | { file: PATH }             # standing instructions, at most 24,000 bytes
-    model: claude/claude-sonnet-5-5         # INSTANCE/MODEL; zigbot models lists them
+    chief: true                 # one per team; false removes it
+    manages: [TEAM, ...]
+    soul: TEXT-or-{file: PATH}  # up to 24,000 bytes
+    model: INSTANCE/MODEL       # for example claude/claude-sonnet-5-5
     effort: none | low | medium | high | xhigh | max
-    approval: ask | edits | auto | full     # a new bot starts at full; Custom is set in the desktop app
-    computer: auto | off | browser | local | vm | cloud
-    cwd: /work/room                         # a full path that exists on the server
+    approval: ask | edits | auto | full
+    computer: auto | off | browser | local | vm
+    cwd: /full/path/on/the/server
     browser: true | false | { enabled: true, profile: guest }
-    tools: { allow: [SELECTOR], deny: [SELECTOR] }   # docs/tool-selection.md; {} means every tool
-    skills:
-      - { file: skills/launch-report/SKILL.md, enabled: true }
+    tools: { allow: [SELECTOR], deny: [SELECTOR] }
+    skills: [{ file: PATH, enabled: true }]
 rooms:
-  - name: Rehearsal
-    team: Launch Room
-    members: [Room Lead, Priya]             # bot names
-    brief: TEXT | { file: PATH }
+  - name: NAME
+    team: TEAM
+    members: [BOT NAME, ...]
+    brief: TEXT
     responder: everyone | mentions | BOT NAME
 ```
 
-Paths are relative to the team file. Apply refuses (exit 2), naming where:
-an unknown field, a duplicate name, two Chiefs in one team, `manages` without
-`chief`, a model not written as `INSTANCE/MODEL`, a `cwd` that is not a full
-path on the server (`/work/room`, or `C:\work\room` on a Windows server; `~`
-is refused too: it would not mean the same there), a missing file or
-environment variable, a key written into the file, and anything longer than
-the app takes (a name or title on more than one line or over 100 or 200
-characters, a soul or team brief over 24,000 bytes, a room brief over 12,000
-characters, a skill over 256 KiB). It warns about a bot with no `computer`: on
-`auto` it may ask which computer to use, and nobody is there to answer a
-headless run. An engine's key, and a base URL kept as a secret, are read only
-when they have to be written: when the engine has no key yet, or with
-`--rotate-secrets` (on an engine that has a key, the plan says its base URL
-could not be compared). Souls, briefs and skills are read with LF line ends,
-and paths in the file may use either separator, so the same file applies
-alike from a Windows checkout and from Linux CI.
+Notes on the fields:
 
-Before it writes anything, apply also checks the file against the server
-(exit 1): every `model` must be one its engine offers, every room member a bot
-that exists or that the file makes, and every `tools` selection one the bot's
-engine can hold. Claude, Codex and the other agent engines limit only MCP
-tools (`mcp:SERVER:TOOL`); a `native:` selector for one of them would stop
-every turn it runs, so apply refuses it (docs/tool-selection.md lists which
-engines can limit built-in tools). `tools: {}` or `{ deny: [] }` means every
-tool: the bot's selection is cleared.
+- `zynai models` lists the valid `INSTANCE/MODEL` values.
+- A new bot starts at `full` approval. Custom approval can only be set in the app.
+- `computer`: the schema in `team-file.ts` still accepts `cloud`, which belongs to a computer type that has been removed. Use only `auto`, `off`, `browser`, `local` and `vm`. (The shared type in `shared/bot-computers.ts` is now `auto`, `browser`, `local`, `off`, `vm` and `vps`, so the file's list needs fixing.)
+- `tools` is described in [tool-selection.md](tool-selection.md). `{}` means every tool. `tools: {}` or `{deny: []}` clears an earlier selection.
+- Paths are relative to the team file, and either path separator works. Souls, briefs and skills are read with LF line ends.
 
-`team export` writes the workspace in this format, skills as `SKILL.md` files
-beside it and engine keys as `{ env: SET_ME }` placeholders, so applying an
-export to the same workspace prints `No changes.`. A key written into a soul,
-a brief or a skill is taken out (`«redacted N chars»`), as the app's own team
-export takes it out, and the export says where; apply leaves a field with that
-mark as it is, so the secret stays only on the server.
+Apply refuses with exit 2, naming where, for: an unknown field, a duplicate name, two Chiefs in one team, `manages` without `chief`, a `model` that is not `INSTANCE/MODEL`, a `cwd` that is not a full path on the server (`/work/room`, or `C:\work\room` on Windows; `~` is refused), a missing file or environment variable, a key written inline, and values that are too long (a name or title that spans lines or exceeds 100 or 200 characters, a soul or team brief over 24,000 bytes, a room brief over 12,000 characters, a skill over 256 KiB).
 
-### Example: Launch Room
+It warns, but goes on, for a bot with no `computer`: Auto may ask which computer to use, and nobody is there to answer. An engine key and a secret base URL are read only when they must be written (no key yet, or `--rotate-secrets`).
 
-One Room Lead and the visitors who rehearse a launch, on a sandbox with no
-Claude login: the key runs every Claude bot.
+Before it writes, the server checks (exit 1 on failure) that every model is offered by its engine, every room member exists or is made by the same file, and every `tools` selection is supported by that bot's engine. Claude, Codex and other agent engines can limit only MCP tools (`mcp:SERVER:TOOL`). A `native:` selector for them is refused. [tool-selection.md](tool-selection.md) says which engines can limit built-in tools.
+
+### An example: Launch Room
 
 ```yaml
-# launch-room.yaml — zigbot team apply launch-room.yaml
 version: 1
-
 engines:
   claude:
-    key: { env: ANTHROPIC_API_KEY }          # or { file: /run/secrets/anthropic }
-    baseUrl: { env: ANTHROPIC_BASE_URL }     # your gateway; a plain https:// address works too
-    everyClaudeBot: true                     # every Claude bot (engine "claude") runs on this key
-    install: true                            # install Claude Code if the sandbox lacks it
-
+    key: { env: ANTHROPIC_API_KEY }        # or { file: /run/secrets/anthropic }
+    baseUrl: { env: ANTHROPIC_BASE_URL }
+    everyClaudeBot: true
+    install: true
 defaults:
   team: Launch Room
   model: claude/claude-haiku-5-5
-  approval: full                             # nobody is there to answer a permission card
-  computer: browser                          # works only in its own built-in browser
-  browser: { enabled: true, profile: guest } # a fresh temporary profile per bot
-  cwd: /work/visitors                        # where screenshots go (create it first)
-
+  approval: full
+  computer: browser
+  browser: { enabled: true, profile: guest }
+  cwd: /work/visitors
 teams:
   - name: Launch Room
     prune: true
     brief: |
-      We rehearse a product launch before it happens. Visitors use the site the way a
-      first-time visitor would. Never sign up with real details, pay, post or email anyone.
-      Never ask the person anything: if something blocks you, say exactly what and stop.
-      Save a screenshot at every step as <your-name>-<step>.png in your folder, and end
-      your report with a Markdown list linking each one.
-
+      We rehearse a product launch. Each visitor acts as a first-time visitor.
+      Never sign up with real details, pay, post or email anyone. Never ask
+      the person anything. Save a screenshot of each step as
+      <your-name>-<step>.png, and end your report with a Markdown list of them.
 bots:
   - name: Room Lead
     chief: true
-    title: Launch rehearsal lead
-    description: Hands the site to every visitor, then writes the launch report.
+    title: Runs the rehearsal
+    description: Briefs the visitors and writes the report.
     model: claude/claude-sonnet-5-5
     effort: medium
     computer: local
@@ -517,60 +390,58 @@ bots:
     soul: { file: souls/room-lead.md }
     skills:
       - file: skills/launch-report/SKILL.md
-
   - name: Priya
-    title: Skeptical procurement manager
-    soul: |
-      You are Priya, 41, who buys software for a 200-person company. You distrust vague
-      claims and look for pricing, security and who else uses it before anything else.
+    description: A skeptical procurement manager, 41, who buys software for 200 people.
   - name: Marcus
-    title: Rushed founder on a phone-sized screen
-    soul: |
-      You are Marcus, 29, running a two-person startup. You give a site 30 seconds,
-      skim headlines, and try the main button first. Use a 390x844 viewport.
+    description: A rushed founder, 29, on a 390x844 phone screen.
 ```
 
-Then rehearse, wait for every visitor, and keep the report, transcripts and
-screenshots:
+Then:
 
 ```sh
-zigbot run "Room Lead" "Rehearse the launch of https://example.com with every visitor, then write report.md." \
-  --timeout 45m --export ./rehearsal
+zynai run "Room Lead" "Rehearse the launch of https://example.com with every visitor, then write report.md." --timeout 45m --export ./rehearsal
 ```
 
-A Room Lead can brief up to 64 teammates in one turn before any of them
-reports back.
-
-The visitors read sites nobody vetted. A Claude bot keeps its built-in tools
-(a shell, file edits) whatever its `tools` say, so run them where those tools
-can do no harm, such as a throwaway sandbox like Launch Room's, or give them
-an engine that can limit built-in tools.
+Be careful here. The visitors read sites nobody has vetted. A Claude bot keeps its built-in tools (shell, file edits) whatever `tools` says. Run such bots in a throwaway sandbox, or give them an engine that can limit built-in tools.
 
 ## In CI
 
+A GitHub Actions sketch (`.github/workflows/rehearse.yml`). It runs from a checkout, so it uses `pnpm zynai` for `zynai`:
+
 ```yaml
-# .github/workflows/rehearse.yml (a sketch)
-- run: npm install -g @anthropic-ai/claude-code   # and check out this repository, then `pnpm install`; use `pnpm zigbot` for `zigbot` (the CLI is not on npm yet)
-- run: zigbot serve --no-pair --data-dir "$RUNNER_TEMP/omb" &
-  env: { ZIGBOT_ANTHROPIC_API_KEY: "${{ secrets.ANTHROPIC_API_KEY }}" }   # the workspace's Claude key from the start
-- run: zigbot doctor --wait 2m          # the server answers and an engine is ready
-- run: zigbot team apply team.yaml
-- run: zigbot run "Release checker" "Check the deploy at ${{ env.URL }}" --timeout 20m --strict --export ./out
-- uses: actions/upload-artifact@v4
-  with: { name: release-check, path: ./out }
+name: Rehearse
+on: workflow_dispatch
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    env:
+      URL: https://staging.example.com
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm install -g @anthropic-ai/claude-code
+      - run: pnpm install
+      - name: Start a server
+        env:
+          ZYNAI_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: pnpm zynai serve --no-pair --data-dir "$RUNNER_TEMP/zynai" &
+      - run: pnpm zynai doctor --wait 2m
+      - run: pnpm zynai team apply team.yaml
+      - run: pnpm zynai run "Release checker" "Check the deploy at ${{ env.URL }}" --timeout 20m --strict --export ./out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal
+          path: ./out
 ```
 
-`doctor --wait` waits for an engine too, so the server gets its key in its
-own environment, as here (`ZIGBOT_ANTHROPIC_API_KEY`; the team file's `engines:`
-section, or `zigbot engine set`, can set it later instead).
+`doctor --wait 2m` waits for an engine too, so the key must be in the server's own environment. (A team file's `engines:` block, or `zynai engine set`, can set it later instead.)
 
-The step fails when the job fails (exit 1), needs someone (exit 3) or runs out
-of time (exit 4). To drive a workspace that is already running elsewhere, set
-`ZIGBOT_URL` and pass a token made with `zigbot connect` as a secret
-file (`--token-file`).
+The step fails on a failed job (exit 1), on someone being needed (3), or on a timeout (4).
+
+To drive a workspace that is already running somewhere else, set `ZYNAI_URL` and pass a token from `zynai connect` as a secret file with `--token-file`.
+
+The options of `zynai serve` (from `server/cli-usage.ts`) include `--port 8799`, `--data-dir DIR`, `--no-pair` (print no pairing code), `--local`, `--lan`, `--tailscale`, `--tunnel`, `--public-url` and `--domain`.
 
 ## For other agents
 
-`zigbot mcp` serves the same operations as MCP tools on stdin and stdout
-([docs/mcp-server.md](mcp-server.md)): `wait_for_conversation` waits on the
-same job, and returns the same result, as `wait`.
+`zynai mcp` serves the same operations as MCP tools on standard input and output. See [mcp-server.md](mcp-server.md). Its tool `wait_for_conversation` waits on the same job and returns the same result as `wait`.

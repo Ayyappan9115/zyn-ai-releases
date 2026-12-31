@@ -1,1319 +1,1365 @@
-# Self-hosting the Zig Bot server
+# Self-hosting the Zyn AI server
 
-To keep Zig Bot and its agents on your current computer and use a VPS only as a
+Prefer to keep the app and its agents on the machine you use today, with a VPS that serves only as a
 bot’s remote desktop, see [Bring Your Own VPS](byo-vps.md).
 
-Run the server on a machine you control (a VPS, a home server, a Mac mini in a
-closet). Then connect the desktop app, browsers and phones to it. Every path
-below ends the same way: the server prints **one link**, and you paste it into
-Zig Bot under **＋ → Connect to another computer**.
+Host the server on hardware you control: a rented VPS, a spare box at home, a
+Mac mini on a shelf. Once it runs, the desktop app, browsers and phones all
+attach to it. Whichever route you pick, the finish is identical: the server
+prints **one link**, ready to paste into Zyn AI through
+**`＋ → Connect to another computer`**.
 
-> **Security first:** the server listens on `127.0.0.1:8799`, and a program on
-> that machine counts as its owner. Never forward that port yourself. Let one
+> **Security first:** the server listens on `127.0.0.1:8799` only, and any
+> program on that machine is trusted as its owner. Do not publish that port as
+> it is. Let one
 > of the ways in below reach it: `--public-url`, `--domain`,
 > `--tailscale` or `--lan` (`--tunnel` needs the hosted service, which is not
 > available yet). Every device that comes in through one of them has
-> to pair. If several people share one server, read
-> [Loopback trust](#loopback-trust-owner-or-service).
+> to pair before it can do anything.
+> Where several people share one server, also read [Loopback trust](#loopback-trust-owner-or-service).
 
-For server feature switches, defaults and configuration-file instructions, see
-[Feature switches](feature-flags.md).
+Every switch is explained on the [Feature switches](feature-flags.md) page, along with its default and the config-file steps.
 
 ## From the desktop app, with no terminal
 
-> **Setting up a new server this way does not work yet**, because the `zigbot`
+> **Setting up a new server this way does not work yet**, because the `zynai`
 > npm package it installs is not published.
 
-If this computer can already sign in to the machine with SSH (a key in your
-SSH agent or in `~/.ssh/config`, no password prompt), the desktop app can set
-the server up for you: **Settings → Devices → Add a device → Your own server**.
+The desktop app can install the server on a machine it reaches over SSH with no
+password prompt, which means a key sits in your SSH agent or in
+`~/.ssh/config`. Click through
+`Settings → Devices → Add a device → Your own server`.
 
-1. **Pick the machine.** The list is the `Host` names in your `~/.ssh/config`
-   (git hosts such as github.com are left out), or type `user@address`. A name
-   is optional.
-2. **The app checks it** over SSH: Linux or macOS, a 64-bit Intel/AMD or ARM
-   processor, glibc (not Alpine), 1 GB free, `curl` or `wget`, `tar`, `gzip`
-   and a SHA-256 tool, and on Linux a systemd user session. It changes nothing
-   until the checks pass, and says plainly why a machine can't be used.
-3. **It installs without root, Docker or a domain**, all under
-   `~/.zigbot-server` on that machine: Node.js 24 from nodejs.org (checked
-   against its pinned SHA-256), the `zigbot` npm package at this app's
-   version in `app/<version>`, and the data in `data/`. The server listens on
-   `127.0.0.1:8799` there (the next free pair of ports if that's taken).
-4. **It keeps it running** as you, not root: a systemd *user* unit
-   (`~/.config/systemd/user/zigbot-server.service`) on Linux, a
-   LaunchAgent (`~/Library/LaunchAgents/com.zigbot.server.plist`) on
-   macOS. On Linux the app also tries `loginctl enable-linger`; when your
-   distribution needs an administrator for that, the last screen shows the one
-   command to run (`sudo loginctl enable-linger <you>`), because without
-   linger the server runs only while you (or this app's tunnel) are signed in
-   to that machine.
-5. **It connects this app through SSH.** The app keeps an `ssh -N -L` tunnel
-   from a fixed port on this computer's `127.0.0.1` to the server's port, so
-   nothing on that machine is opened to the network and no account, domain or
-   pairing code is needed: the app makes a code through the tunnel and pairs
-   itself. The tunnel opens again when the app starts and after a dropped
-   connection; while it's down the server's row in Devices says it can't
-   reach it and offers **Reconnect**.
+1. **Pick the machine.** The list offers the `Host` names from
+   `~/.ssh/config`, leaving out git hosts such as github.com. You can also type
+   `user@address`. A display name can be added if you like.
+2. **The app checks it** first, over SSH, before anything is touched. The machine must run
+   Linux or macOS on 64-bit ARM or Intel/AMD, use `glibc` (so not Alpine), have
+   1 GB free, and offer `curl` or `wget`, `tar`, `gzip` and a SHA-256 tool. On
+   Linux it also needs a systemd user session. All checks must pass before
+   anything changes, and when a machine cannot be used the app states the reason.
+3. **The install needs no root, no Docker and no domain.** It keeps its files all under
+   `~/.zynai-server` on that machine: Node.js 24 from nodejs.org (checked
+   against its pinned SHA-256), the `zynai` npm package at this app's
+   version, in `app/<version>`, with your data in `data/`. The server listens
+   on `127.0.0.1:8799` there, or takes the next free pair of ports when 8799 is
+   busy.
+4. **It keeps the server running as your user, not root,** through a systemd *user* unit
+   (`~/.config/systemd/user/zynai-server.service`) on Linux, a
+   LaunchAgent (`~/Library/LaunchAgents/com.zynai.server.plist`) on
+macOS. On Linux the app also tries `loginctl enable-linger`. If the
+distribution insists on an administrator for that, the final screen prints the
+one command to run, `sudo loginctl enable-linger <you>`. Reason: without
+lingering, the service lives only as long as one of your login sessions on that
+machine (including the app's own tunnel) stays open.
+5. **The app connects itself over SSH.** An `ssh -N -L` forward stays open
+   between a fixed port bound to `127.0.0.1` on this computer and the port of
+   the server. The result is that the machine exposes nothing to its network.
+   Nothing like an account, a domain or a hand-typed code is needed either,
+   because the app asks for a code through the tunnel and pairs on its own. The
+   tunnel is reopened at app start and after any drop. During an outage the
+   server's row under `Devices` flags it as unreachable and offers `Reconnect`.
 
-Every step is safe to run again: setting the same machine up again repairs it,
-and **Update** on its row installs this app's version beside the old one,
-switches over, and goes back to the old one if the new one doesn't start.
-**Uninstall** stops and removes the service and the program; your data stays
-in `~/.zigbot-server/data`. A server set up by an earlier version keeps its
-folder; setting it up again links it at `~/.zigbot-server` and renames its
-service. If Zig Bot already runs on that machine on
-port 8799 (started by hand), the app connects to it as it is.
+Every step is repeatable, and running setup again on the same machine repairs
+it. On the row, `Update` puts this app's own version beside the old one,
+switches to it, and returns to the previous version when the new one refuses to
+start. `Uninstall` stops the service and deletes the program, but the data stays
+put
+in `~/.zynai-server/data`. A server set up by an earlier version keeps its
+folder; setting it up again links it at `~/.zynai-server` and renames its
+service. If Zyn AI already runs on that machine on
+port 8799 and was launched manually, the app attaches to that server without
+changing anything.
 
-Advanced mode adds the SSH port, the server port and the install folder, and
-**Copy the commands instead** shows the by-hand paths below.
+In Advanced mode you also get fields for the SSH port, the install folder and
+the server port, and
+**Get the commands instead** shows the by-hand paths below.
 
-While the tunnel is open, any program on this computer that reaches its local
-port talks to that server the way a program on the server would (as its
-owner). A program running as you could already SSH there itself; on a computer
-shared with other accounts, prefer [Tailscale](#ways-in-in-detail) or a
-service-trust server.
+For as long as the tunnel stays up, the server treats anything on this computer
+that can reach the tunnel's local port as its owner. A program you run could open
+that SSH connection itself, so this adds little on a personal machine. On a
+computer that other accounts share, pick [Tailscale](#ways-in-in-detail) or a
+server running with service trust.
 
-The by-hand paths below need a terminal on that machine. Use them for Windows,
-Alpine, a machine without a systemd user session, or Docker and a domain.
+Terminal access on the target machine is needed for the by-hand routes below.
+Use them for Windows, Alpine, a machine with no systemd user session, or Docker
+with a domain.
 
 ## Pick a way in
 
-> **`npx zigbot` does not work today**: the `zigbot` package is not published to
-> npm. That covers every `npx zigbot` and `zigbot@X.Y.Z` command on this page.
+> **`npx zynai` does not work today**: the `zynai` package is not published to
+> npm. That covers every `npx zynai` and `zynai@X.Y.Z` command on this page.
 
 | You have | Run | Link it prints |
 |---|---|---|
-| HTTPS in front already (cloudflared, Caddy, nginx) | `npx zigbot serve --public-url https://zigbot.example.com` | `https://zigbot.example.com/pair#code=…` |
-| A domain name, and ports 80 and 443 open | `npx zigbot serve --domain zigbot.example.com` | `https://zigbot.example.com/pair#code=…` |
-| Tailscale on the server and your devices | `npx zigbot serve --tailscale` | `https://<machine>.<tailnet>.ts.net/pair#code=…` |
-| Only this network (home or office) | `npx zigbot serve --lan` | `http://192.168.1.20:8799/pair#code=…` |
-| Nothing at all (hosted service, not available yet) | `npx zigbot account login`, then `npx zigbot serve --tunnel` | Nothing yet: `--tunnel` needs that service |
-| Only the phone app, from anywhere (hosted relay, not available yet) | `npx zigbot login --relay`, then `npx zigbot serve --relay` | a QR for the Zig Bot app ([Zig Bot Relay](phone-relay-server.md)) |
+| HTTPS in front already (cloudflared, Caddy, nginx) | `npx zynai serve --public-url https://zynai.example.com` | `https://zynai.example.com/pair#code=…` |
+| A domain name, and ports 80 and 443 open | `npx zynai serve --domain zynai.example.com` | `https://zynai.example.com/pair#code=…` |
+| Tailscale on the server and your devices | `npx zynai serve --tailscale` | `https://<machine>.<tailnet>.ts.net/pair#code=…` |
+| Only this network (home or office) | `npx zynai serve --lan` | `http://192.168.1.20:8799/pair#code=…` |
+| Nothing at all (hosted service, not available yet) | `npx zynai account login`, then `npx zynai serve --tunnel` | Nothing yet: `--tunnel` needs that service |
+| Only the phone app, from anywhere (hosted relay, not available yet) | `npx zynai login --relay`, then `npx zynai serve --relay` | a QR for the Zyn AI app ([Zyn AI Relay](phone-relay-server.md)) |
 
-`--lan` can be added to any of the others. Plain `http://` is only for a
-private network: the desktop app accepts it on LAN addresses, Tailscale
-addresses and `*.local` names, and shows "Private network, not encrypted". It
-refuses plain http on the open internet.
+You can add `--lan` to any other way in. Plain `http://` suits private networks
+alone, and the desktop app takes it for LAN and Tailscale
+addresses and `*.local` names, and shows "Private network, unencrypted". It
+the app turns down plain http for any address that is public.
 
 ## Golden paths
 
-### With Node (npx or a global install)
+### With Node (`npx` or a global install)
 
-> The `zigbot` package is not published to npm yet, so `npx zigbot` and
-> `npm install -g zigbot` do not work today. From a checkout of the source
-> repository, which is private (after `pnpm install`), run `pnpm zigbot` wherever this page says `npx zigbot`.
+> The `zynai` package is not published to npm yet, so `npx zynai` and
+> `npm install -g zynai` do not work today. From a checkout of the source
+> repository, which is private (after `pnpm install`), run `pnpm zynai` wherever this page says `npx zynai`.
 
-On any machine with Node 24 or newer:
+This works on any machine running Node 24 or newer:
 
 ```sh
-npx zigbot setup                                        # once: AI access and a default model
-npx zigbot serve --public-url https://zigbot.example.com  # or --domain, --tailscale, --lan
+npx zynai setup                                        # once: AI access and a default model
+npx zynai serve --public-url https://zynai.example.com  # or --domain, --tailscale, --lan
 ```
 
-In a terminal, `serve` checks the address and prints one pairing block:
+In a terminal, `serve` checks the address and prints a single pairing block:
 
 ```
-Zig Bot 0.1.147 · server "hetzner-1"
-data: /home/zigbot/.zigbot
-Reach    https://zigbot.example.com   ✓ answers as this server (11:04)
+Zyn AI 0.1.215 · server "hetzner-1"
+data: /home/zynai/.zynai
+Reach    https://zynai.example.com   ✓ answers as this server (11:04)
 
 Pairing code   7KQ2-M9XD-H4TP   works once, until 11:14 · everything
-Link           https://zigbot.example.com/pair#code=7KQ2-M9XD-H4TP
+Link           https://zynai.example.com/pair#code=7KQ2-M9XD-H4TP
 
   Desktop app   ＋ → Connect to another computer, paste the link
-  Phone         scan with your camera or the Zig Bot app
+  Phone         scan with your camera or the Zyn AI app
 
   ▄▄▄▄▄▄▄ ▄ ▄▄ ▄▄▄▄▄▄▄   (QR of the link)
-For a phone (chat and approvals only)   npx zigbot pair --phone
-New code later   npx zigbot pair
+For a phone (chat and approvals only)   npx zynai pair --phone
+New code later   npx zynai pair
 Stop with Ctrl+C
 ```
 
-Each way in has its own Reach line:
+Each way in prints its own Reach line, which ends like this:
 
 - `--lan`: `http://192.168.1.20:8799   this network only, not encrypted`
 - `--tailscale`: `… · your tailnet`
-- `--tunnel`: `… · Zig Bot web address`
+- `--tunnel`: `… · Zyn AI web address`
 
-Paste the link into Zig Bot: **＋ → Connect to another computer**. The sheet names the
-server it found ("✓ hetzner-1 · Zig Bot 0.1.147 · HTTPS"), and **Connect to
-hetzner-1** finishes. You can also type the address (`zigbot.example.com`,
-`192.168.1.20:8799`) and the pairing code in their own fields.
+Paste the link in Zyn AI under `＋ → Connect to another computer`. The sheet
+says which server it found (`✓ hetzner-1 · Zyn AI 0.1.215 · HTTPS`), and
+**Connect to
+hetzner-1** finishes. You can also type the address (`zynai.example.com`,
+`192.168.1.20:8799`) and the pairing code, each in a field of its own.
 
-`serve` with no way in mints no code. It lists the ways in instead. Every
-command the CLI prints starts the way you started it (`npx zigbot`,
-`zigbot`, `pnpm zigbot`, or `docker compose exec zigbot zigbot`, with `omb`
-as the service where the Compose file names it so), so you can paste it as is.
+Running `serve` without a way in creates no code and lists the ways in instead. Every
+command the CLI prints starts the way you started it (`npx zynai`,
+`zynai`, `pnpm zynai`, or `docker compose exec zynai zynai`), so you can
+paste it as is.
 
-### Already have cloudflared, Caddy or nginx in front
+### Already have `cloudflared`, `Caddy` or `nginx` in front
 
-Point your tunnel or proxy at `http://127.0.0.1:8799` (webhooks:
-`http://127.0.0.1:8800`). Keep the original `Host`, set `X-Forwarded-Proto`,
-and don't buffer the event stream ([details](#putting-a-proxy-in-front)).
-Then:
+Point the tunnel or proxy at `http://127.0.0.1:8799` (webhooks use
+`http://127.0.0.1:8800`). Keep the original `Host`, set `X-Forwarded-Proto`, and
+make sure the event stream is not buffered (more in the
+[details](#putting-a-proxy-in-front)). Then:
 
 ```sh
-npx zigbot serve --public-url https://zigbot.example.com
+npx zynai serve --public-url https://zynai.example.com
 ```
 
-Setting `ZIGBOT_PUBLIC_URL=https://zigbot.example.com` in the environment works the
+Setting `ZYNAI_PUBLIC_URL=https://zynai.example.com` in the environment works the
 same way. If the Reach line says
-`✗ https://zigbot.example.com doesn't reach this server`, the tunnel points
-somewhere else. Fix that, then run `npx zigbot account status` to check again.
+`✗ https://zynai.example.com doesn't reach this server`, the tunnel points
+somewhere else. Fix that, then run `npx zynai account status` to check again.
 
 ### Docker on your computer or home network
 
-From a checkout of the repository:
+Inside a clone of the source repository, run:
 
 ```sh
-docker compose up -d --build                  # http://localhost:8080 on this machine
-docker compose exec omb zigbot pair      # a code, and a sign-in link for this machine's browser
+docker compose up -d --build            # the app answers at http://localhost:8080 on this machine
+docker compose exec zynai zynai pair      # a code, and a sign-in link for this machine's browser
 ```
 
-To pair from other devices on the same network, publish the port there and
-name the address they use:
+To pair other devices on the same network, publish the port on the network and
+set the address they will use:
 
 ```sh
-ZIGBOT_BIND_ADDRESS=0.0.0.0 ZIGBOT_PUBLIC_URL=http://192.168.1.20:8080 docker compose up -d
-docker compose exec omb zigbot pair      # Link http://192.168.1.20:8080/pair#code=…
+ZYNAI_BIND_ADDRESS=0.0.0.0 ZYNAI_PUBLIC_URL=http://192.168.1.20:8080 docker compose up -d
+docker compose exec zynai zynai pair      # Link http://192.168.1.20:8080/pair#code=…
 ```
 
-Do this only on a machine behind your router. A machine with a public address
-would answer the whole internet over plain http. More options are in
-[the local Compose setup](../deploy/local/README.md).
+Reserve it for a computer sitting behind your router, since one reachable
+through a public address would hand plain http to the entire internet. Other
+choices are covered in the guide to [Compose on a single
+computer](../deploy/local/README.md).
 
-### Docker with your own domain
+### `Docker` with your own domain
 
 > **New installs stop for now**: no release image is published for the
 > installer to use, only `latest`, a development build.
 
-On a fresh Ubuntu 22.04 or 24.04 server (x86-64), one command checks the
-server, installs Zig Bot under `/opt/zigbot` and ends with HTTPS on your
+On a clean x86-64 machine running Ubuntu 22.04 or 24.04, a single command checks the
+server, installs Zyn AI under `/opt/zynai` and ends with HTTPS on your
 domain:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zigbot-releases/main/deploy/install.sh | sudo sh -s -- --domain zigbot.example.com
-cd /opt/zigbot && sudo docker compose exec zigbot zigbot pair   # Link https://<DOMAIN>/pair#code=…
+curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zyn-ai-releases/main/deploy/install.sh | sudo sh -s -- --domain zynai.example.com
+cd /opt/zynai && sudo docker compose exec zynai zynai pair   # Link https://<DOMAIN>/pair#code=…
 ```
 
-A server installed with Zig Bot 0.1.203 or earlier stays in `/opt/openmausbot`,
-and its server's Compose service stays `omb`: the installer and `update.sh`
-keep both, so in the commands on this page use `/opt/openmausbot` and
-`exec omb` there. A server connected to Zig Bot's Server plan keeps `omb` too.
-
-Add `--check` to only check the server. Running it again repairs;
-`sudo /opt/zigbot/update.sh` updates, with a copy of the data first;
-`--uninstall` stops the server and keeps your data. The checks, the files it
-writes and what it contacts are in
+`--check` limits the installer to checking the server, and a second run of it repairs an install;
+`sudo /opt/zynai/update.sh` updates, with a copy of the data first;
+`--uninstall` stops the server and keeps the data. For the checks, the files it
+writes and the outside contacts it makes, see
 [Deploy on a VPS](deploy-vps.md#quick-start-one-command-on-your-own-domain).
 
-A licence goes in with the install, as `ZIGBOT_LICENSE_KEY` after `sudo` (it is
-kept in `/opt/zigbot/.env`). Save the licence in a file first, so it does
-not end up in your shell history; the installer says whether it was accepted:
+A licence goes in with the install, as `ZYNAI_LICENSE_KEY` after `sudo` (it is
+kept in `/opt/zynai/.env`). Save the licence in a file first, so it does
+not show up in the history of your shell. The installer then tells you whether it accepted the key:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zigbot-releases/main/deploy/install.sh | sudo ZIGBOT_LICENSE_KEY="$(cat licence.txt)" sh -s -- --domain zigbot.example.com
+curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zyn-ai-releases/main/deploy/install.sh | sudo ZYNAI_LICENSE_KEY="$(cat licence.txt)" sh -s -- --domain zynai.example.com
 ```
 
-Or put it in later, with no restart: the server also reads `license.key` in
-its data folder, checks it once a minute and takes a newer licence at once:
+Or add the licence later, without a restart. The server also reads `license.key`
+in its data folder, checks it once a minute and takes a newer licence
+immediately. A changed file is noticed within a minute, re-reads are spaced at
+least 30 seconds apart, and the server re-reads on its own every hour:
 
 ```sh
-cd /opt/zigbot 2>/dev/null || cd /opt/openmausbot; sudo docker compose exec -T "$(sudo docker compose config --services | grep -x -e zigbot -e omb)" sh -c 'umask 077; cat > "$ZIGBOT_DATA_DIR/license.key"' < licence.txt
+cd /opt/zynai && sudo docker compose exec -T zynai sh -c 'umask 077; cat > "$ZYNAI_DATA_DIR/license.key"' < licence.txt
 ```
 
-When several licences are on offer (`license.key`, `ZIGBOT_LICENSE_KEY`, and the
-copy the server keeps of the last one it accepted, `license.last-good`), the
-one issued last wins. A file that is broken, missing or older never takes away
-the licence in force, not even across a restart: it is logged once, and the
-licence stays until its 14-day grace ends. To remove a licence, delete
-`license.key` and `license.last-good`, unset `ZIGBOT_LICENSE_KEY`, and restart.
+When several licences are on offer (`license.key`, `ZYNAI_LICENSE_KEY`, and the
+last copy the server accepted, `license.last-good`), the one issued latest wins.
+A file that is damaged, absent or older never removes the licence in force, even
+across a restart. The problem is logged one time, and the licence in force
+stays valid until its 14-day grace period ends. To remove a licence, delete
+`license.key` and `license.last-good`, unset `ZYNAI_LICENSE_KEY`, and restart.
 
-By hand, on any system with Docker. The clone needs access to the Zig Bot
+By hand, on any system with Docker. The clone needs access to the Zyn AI
 source repository, which is private:
 
 ```sh
-git clone https://github.com/Ayyappan9115/zigbot && cd zigbot/deploy
-cp .env.example .env                          # set DOMAIN (and ENGINES)
-docker compose pull omb && docker compose up -d
-docker compose exec omb zigbot pair      # Link https://<DOMAIN>/pair#code=…
+git clone https://github.com/Ayyappan9115/zyn-ai && cd zynai/deploy
+cp .env.example .env                     # fill in DOMAIN, and ENGINES if needed
+docker compose pull zynai                  # fetch the image
+docker compose up -d
+docker compose exec zynai zynai pair      # Link https://<DOMAIN>/pair#code=…
 ```
 
-Caddy gets the certificate. See [Docker (with HTTPS on your own domain)](#docker-with-https-on-your-own-domain).
+Caddy obtains the certificate by itself; see
+[Docker (with HTTPS on your own domain)](#docker-with-https-on-your-own-domain).
 
 ### Keep it running (a service)
 
 ```sh
-npx zigbot service install --public-url https://zigbot.example.com   # the same way-in options as serve
+npx zynai service install --public-url https://zynai.example.com   # the same way-in options as serve
 ```
 
-This writes a systemd unit, `zigbot.service` (Linux), or a launchd agent,
-`com.zigbot.serve` (macOS), with the same options, and prints the `sudo`
+This writes a systemd unit, `zynai.service` (Linux), or a launchd agent,
+`com.zynai.serve` (macOS), with the same options, and prints the `sudo`
 lines that install it. When a service from an earlier release is installed
 under another name, the printed lines stop and remove that one first, so two
 never run against one data folder; `service uninstall` prints the lines for
 both. Run from npx, it first
-installs a copy of this exact version beside your data, because npm prunes
-its npx cache. The service log never shows a code. Get one with:
+puts a copy of this exact version beside the data, because npm may prune its
+npx cache. The service log never prints a pairing code. Get one with this
+command:
 
 ```sh
-npx zigbot pair
+npx zynai pair
 ```
 
 ### Podman (rootless, as a service)
 
-> **Warning: this install isolates less than the Docker install.** The
-> server shares the machine's network (Podman's host network), so:
+> **This install isolates less than the Docker one.** The server shares the
+> machine's network (Podman host network), which has three consequences:
 >
-> - Any port a bot or a tool opens on `0.0.0.0` is open on every interface
->   of the machine, including a VPS's public IP, whatever `--local` says.
->   Bots run unboxed, beside the data folder that holds the engines' logins.
-> - Bots can reach every loopback service on the machine: databases, other
->   apps' admin ports.
-> - Every local account and process on the machine counts as the owner on
->   the server's port, and can attach to Chrome's debugging port.
+> - A bot or tool that binds `0.0.0.0` is reachable on every network interface
+>   of the machine, even the public IP of a VPS, no matter what `--local` says.
+>   Bots also run unboxed, beside the folder where the engines keep their
+>   logins.
+> - Every loopback-only service on the machine is open to bots, for example
+>   databases and the admin ports of other apps.
+> - Any local account or process on the host counts as the owner when it talks
+>   to the server's port, and may also reach a bot browser's local debugging
+>   port.
 >
-> Use it on a machine only you sign in to, and put a host firewall in front
-> (`ufw`, `firewalld`) that lets in only what you mean to serve.
+> Use it only where you alone sign in, shielded by a host firewall (`ufw`,
+> `firewalld`) that admits just what you intend to serve.
 
 > **New installs stop for now**: no release image is published for the
 > installer to use, only `latest`, a development build.
 
-It needs Linux and Podman 4.9 or newer. One command run as your own user,
-without `sudo`, installs the published server image as your user's systemd
+Linux and Podman 4.9 or newer are required. Run the command below as yourself,
+with no `sudo`: it sets the published server image up as a systemd user
 service:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zigbot-releases/main/deploy/podman/install.sh | sh
-podman exec -it zigbot zigbot pair      # a code, and a sign-in link for this machine's browser
+curl -fsSL https://raw.githubusercontent.com/Ayyappan9115/zyn-ai-releases/main/deploy/podman/install.sh | sh
+podman exec -it zynai zynai pair      # a code, and a sign-in link for this machine's browser
 ```
 
-It writes a Quadlet unit, `~/.config/containers/systemd/zigbot.container`,
-that runs the image pinned by its digest. A service set up with 0.1.203 or
-earlier keeps its unit `openmausbot.container`, its container `openmausbot`
-and its folder `~/.local/share/openmausbot`; running the installer again
-repairs and updates it under those names. systemd starts it again when it
-fails or stops answering its health check. It starts at boot once your user
-may run services without being logged in. The installer checks this and
-prints the one line to run as an administrator; it never runs `sudo` itself:
+It writes a Quadlet unit, `~/.config/containers/systemd/zynai.container`,
+that runs the image pinned by its digest. Running the installer again repairs
+and updates it. systemd starts it again when it
+dies or when its health probe stops responding. It also comes up at boot,
+provided your user is allowed to run services while logged out. The installer
+checks this and prints the single line for an administrator to run. It never
+uses `sudo` itself:
 
 ```sh
 sudo loginctl enable-linger "$USER"
 ```
 
-The server uses the host's network, as `npx zigbot serve` does. It
-listens on `127.0.0.1:8799` only, and a program on this machine counts as its
-owner ([Loopback trust](#loopback-trust-owner-or-service)). Nothing is
-forwarded into a container. `--local` and `--lan` decide only which
-addresses the server's own port answers; they do not limit other ports (see
-the warning above). Options, given after `sh -s --`:
+The server uses the host's network, as `npx zynai serve` does. It
+listens only on `127.0.0.1:8799`. A program on this machine counts as the owner
+([Loopback trust](#loopback-trust-owner-or-service)), and nothing is forwarded
+into a container. `--local` and `--lan` merely change which addresses the
+server's own port answers on; they do not restrict other ports (see the warning
+above). These options go after `sh -s --`:
 
 | Option | Does |
 |---|---|
-| `--lan` | The server's port also answers other devices on this network, over plain http, and only from private addresses. Each device pairs. |
-| `--local` | Back to this machine only (the default). |
-| `--port N` | Another port, when 8799 is taken (webhooks use the next one). |
-| `--public-url URL` | The HTTPS address a tunnel or proxy in front of it serves, for pairing links. |
-| `--dir PATH` | Another folder for the data and settings (not a Docker install's folder). |
-| `--uninstall` | Stops and removes the service. Keeps the data. |
+| `--lan` | Peers on the local network can also reach the server's port, over unencrypted http and on private addresses only. Every device pairs. |
+| `--local` | The default. Reachable from this machine alone. |
+| `--port N` | Use another port when 8799 is taken. Hooks take the next one up. |
+| `--public-url URL` | The https address a tunnel or proxy provides. Pairing links are built from it. |
+| `--dir PATH` | Keep data and settings in a different folder (never the folder of a Docker install). |
+| `--uninstall` | Stops the service and removes it. The data stays untouched. |
 
-Running the command again repairs the install and keeps the version, the
-folder, the data and your settings. It restarts the server only when
-something changed. Without `--dir` it keeps the folder the service already
-uses; a `--dir` that names another folder is refused. It also refuses while
-`update.sh` is running, or after an update that did not finish: run
-`update.sh` first.
+Running the command again repairs an installation without changing its version,
+folder, data or settings, and restarts it only when something truly changed.
+Omit `--dir` to keep the folder in use; a different `--dir` is refused. Beyond
+that, it declines to run while `update.sh` is in progress or after an update that
+was left unfinished, so run `update.sh` first.
 
 | | Where |
 |---|---|
-| Data (chats, settings, engine logins) | `~/.local/share/zigbot/data`, owned by your user on the host |
-| The server's settings | `~/.local/share/zigbot/server.env`. Apply a change with `systemctl --user restart zigbot` |
-| Log | `journalctl --user -u zigbot -f` |
-| Status | `systemctl --user status zigbot` |
+| Data (chats, settings, engine logins) | `~/.local/share/zynai/data`, owned by your user on the host |
+| The server's settings | `~/.local/share/zynai/server.env`. Apply a change with `systemctl --user restart zynai` |
+| Log | `journalctl --user -u zynai -f` |
+| Status | `systemctl --user status zynai` |
 
-**Update.** `~/.local/share/zigbot/update.sh` updates to the stable
-version (`--version X.Y.Z` for another, `--check` to only look). It is
-`deploy/update.sh`, as for Docker installs: it downloads the image by digest,
-stops the service, copies the data into a Podman volume and checks the copy,
-points the unit at the new image and restarts the service. Then it waits until
-the server answers and can still start bots. If it cannot, the old image and
-the copy of the data go back. `update.sh --rollback` goes back after an update
-that worked. Run it as your user, without `sudo`. The app's **Update server**
-button does not run it on this install yet: run `update.sh` yourself.
-When a rollback cannot find the old version by its digest, it names the
-copy it kept on this machine, `zigbot-before-update:local`, in the
-unit and in `.env`. Running the installer again never downloads that name:
-it pins the copy by the digest it came with, or, when it has none, keeps
-it as it is and says so, until the next `update.sh`.
+**Update.** `~/.local/share/zynai/update.sh` updates to the stable
+version. `--version X.Y.Z` picks another version and `--check` only looks. It is
+the same `deploy/update.sh` as for Docker installs. It fetches the image pinned
+by digest, halts the service, snapshots the data into a Podman volume and
+verifies that snapshot, switches the unit over to the new image and starts it
+again. Then it polls until the server responds and is able to launch a bot. Should that check
+fail, the old image and the data copy go back. `update.sh --rollback` goes back
+after a successful update. Run it as your user, with no `sudo`. The app's
+`Update server` button is not wired to this install type yet, so run
+`update.sh` yourself. When the old version has no digest, rollback goes by a
+local tag instead, and it names the
+copy it kept on this machine, `zynai-before-update:local`, in the
+unit and `.env`. Running the installer again never fetches anything by that
+name: it pins the copy to the digest it carried, or leaves it untouched and
+reports that until the following `update.sh`.
 
-**Uninstall.** Run the same command with `--uninstall`. The data stays.
-Some of its files can belong to the container's other user ids, so remove
-it through Podman: `podman unshare rm -rf ~/.local/share/zigbot`. The
-copy of the data the last update kept is a Podman volume:
-`podman volume ls --filter label=com.mausbot.role=update-backup`.
+**Uninstall.** Run the one-liner again with `--uninstall` appended; the data is
+kept. Inside the container, certain files may be owned by other user ids, so remove
+it through Podman: `podman unshare rm -rf ~/.local/share/zynai`. The
+data copy kept by the last update is a Podman volume. List it with
+`podman volume ls --filter label=com.zynai.role=update-backup`.
 
 **What rootless does not do.**
 
-- The bots' sandbox (bubblewrap) is off. The published server image does
-  not include bubblewrap, so bots run in the server's container, beside its
-  data, as with the Docker image. Use this install on a machine only you
-  sign in to. Bubblewrap itself can run in a rootless container, with the
-  repository's seccomp profile (`connector/profiles/seccomp-omb-home.json`)
-  and `/proc` left uncovered (`--security-opt unmask=/proc/*`). There the
-  box's self-check passes 31 of 32 checks; the kernel keyring stays
-  reachable. This install sets neither.
-- Chrome runs with `--no-sandbox` inside the container, as in every
-  container install, and the container is the boundary. It needs no other
-  flag: the built-in browser starts and loads pages.
-- No HTTPS of its own: put Caddy, a tunnel or Tailscale in front and pass
-  `--public-url`.
-- Per-bot Linux desktops (**Local VM**) need the Podman socket, which this
-  install does not mount. [deploy/podman](../deploy/podman/README.md) runs
-  the full stack with them.
+- Bot sandboxing (bubblewrap) is disabled here, because the published server
+  image lacks bubblewrap. Bots run inside the same container as the server and
+  its data, just like the Docker image, so reserve it for a machine only you log
+  into. Bubblewrap can in principle work in a rootless container, given the
+  repository's seccomp profile `connector/profiles/seccomp-zynai-home.json` and a
+  `/proc` that is left unmasked (`--security-opt unmask=/proc/*`). The box's
+  self-test then reaches 31 of 32 checks, with the kernel keyring still
+  reachable. This install configures neither.
+- The bots' browser runs Chrome for Testing with `--no-sandbox`, container-wide
+  like any container setup, with the container being the boundary. No other flag
+  is needed: the built-in browser launches and renders pages.
+- It does not terminate HTTPS: front it with Caddy, a tunnel or Tailscale, and
+  supply `--public-url`.
+- Per-bot private desktops (the config section is still called `localVm`) rely
+  on the Podman socket, and this install provides none. The full stack that
+  includes them is in [deploy/podman](../deploy/podman/README.md).
 
-Tested on Ubuntu 24.04 (x86-64, Podman 4.9.3), with
-`kernel.apparmor_restrict_unprivileged_userns=1`, and nowhere else yet.
-Other distributions with Podman 4.9 or newer (RHEL 9.4, or Podman 5 on
-Debian 13 and Fedora), SELinux hosts and ARM64 have not been tried.
+This was verified only under `Ubuntu 24.04 x86-64 / Podman 4.9.3` with
+`kernel.apparmor_restrict_unprivileged_userns=1`. No other combination was
+exercised. Further distros on Podman 4.9+ (RHEL 9.4; Podman 5 under Debian 13
+and Fedora), SELinux-enforcing hosts and ARM64 are untried.
 
 ## Troubleshooting
 
 | You see | It means | Do this |
 |---|---|---|
-| "That's a pairing code. Also enter the server's address, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |
-| "http://… is on the open internet and isn't encrypted…" | A plain http link to a public address. | Use its https address, or put HTTPS in front: `--public-url` behind cloudflared or Caddy, `--domain`, or `--tailscale`. |
-| "This points at this computer (127.0.0.1), not at the server." | A link to `127.0.0.1` or `localhost`, which is the computer you're on. | Use the address other devices reach the server at: run `zigbot pair` on the server, or choose a way in. |
-| "Can't reach 192.168.1.20:8799. Check the server is running and reachable from this computer." | Nothing answers there. | Start it with a way in (`serve --lan` for this network), and check a firewall allows the port. |
-| "zigbot.example.com doesn't exist yet." / "…certificate isn't valid yet." | DNS or the certificate isn't ready. | Wait for the DNS record, or give a new server a minute. |
-| "That address answers, but it isn't a Zig Bot server." | Something else answers there, often a proxy pointing at the wrong port. | Point it at `http://127.0.0.1:8799`. |
-| "That's a sign-in code from an email…" / "That code is for the phone app…" / "That's a script key…" | The wrong kind of code. | On the server, run `zigbot pair` for a 12-character pairing code. |
-| "Too many wrong codes. Try again at 11:19." | Five wrong codes in five minutes from one address. | Wait until then, or make a new code. |
-| `Reach    ✗ https://… doesn't reach this server (connection refused).` | Your tunnel or proxy doesn't reach port 8799. | Point it at `http://127.0.0.1:8799`, then run `zigbot account status`. |
-| `Reach    ✗ https://… answers as a different server.` | The address leads to another Zig Bot server. | Point the tunnel at this machine's port. |
-| `Reach    … https://… doesn't answer yet` (`--domain`) | DNS isn't pointing here yet, or ports 80 and 443 are closed. | Fix the A record and open the ports; the certificate follows. |
-| `--lan: this machine has no private network address…` | A VPS with only a public address. | Use `--public-url`, `--domain` or `--tailscale`. |
-| `tailscale: HTTPS certificates are off for this tailnet, so this server listens on http://…` | Tailscale can't serve HTTPS yet, so the server listens on its own tailnet address. It works, and only your tailnet reaches it. | For an `https://` address, turn on HTTPS certificates at https://login.tailscale.com/admin/dns, then run `serve --tailscale` again. |
-| `No Zig Bot server is running here. Start it: … serve` | `pair` found no server on this port. | Start it, or pass the server's `--port` and `--data-dir`. |
-| `Get a pairing code: zigbot pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
-| "This shared server takes no pairing commands from this machine." | The server runs with `ZIGBOT_LOOPBACK_TRUST=service`. | Let people sign in with their email (`zigbot access add you@example.com`), or pair from a signed-in admin's Settings. |
+| "That's a pairing code. The server's address is needed too, like http://192.168.1.20:8799." | A code went into the address field. | Type the server's address in the first field; the code moves to its own field. |
+| "http://… sits on the open internet without encryption, so others could read your chats. Use its https address instead, or put HTTPS in front of it (cloudflared, Caddy or Tailscale)." | The link points at a public host over unencrypted http. | Use its https address. Otherwise add HTTPS yourself: `--public-url` behind cloudflared or Caddy, `--domain`, or `--tailscale`. |
+| "This points at this computer (127.0.0.1), not at the server." | A link to `127.0.0.1` or `localhost`, which is the computer you're on. | Use the address other devices reach the server at: run `zynai pair` on the server, or choose a way in. |
+| "192.168.1.20:8799 isn't reachable. Make sure the server is running and that this computer can reach it." | Nothing answers there. | Start it with a way in (`serve --lan` for this network), and check a firewall allows the port. |
+| "zynai.example.com doesn't exist yet." / "…certificate isn't valid yet." | DNS or the certificate isn't ready. | Wait for the DNS record, or give a new server a minute. |
+| "Something answers at that address, but it's not a Zyn AI server." | Something else answers there, often a proxy pointing at the wrong port. | Point it at `http://127.0.0.1:8799`. |
+| "That's a sign-in code from an email…" / "That code is for the phone app…" / "That's a script key…" | The wrong kind of code. | On the server, run `zynai pair` for a 12-character pairing code. |
+| "Too many codes were wrong. You can try again at 11:19." | Five wrong codes in five minutes from one address. | Wait until then, or make a new code. |
+| `Reach    ✗ https://… doesn't reach this server (connection refused).` | Your tunnel or proxy doesn't reach port 8799. | Point it at `http://127.0.0.1:8799`, then run `zynai account status`. |
+| `Reach    ✗ https://… answers as a different server.` | The address leads to a different Zyn AI server. | Aim the tunnel at this machine's port. |
+| `Reach    … https://… doesn't answer yet` and a note about `--domain` | DNS does not point at this host yet, or ports 80 and 443 are blocked. | Correct the A record and open both ports. The certificate then arrives by itself. |
+| `--lan: this machine has no private network address…` | A VPS that has only a public address. | Use `--public-url`, `--domain` or `--tailscale`. |
+| `tailscale: your tailnet does not hand out HTTPS certificates, so the server listens on http://… itself` | Tailscale cannot do HTTPS yet, so the server serves plain http on its own tailnet address. That works, and only your tailnet reaches it. | To get an `https://` address, turn on HTTPS Certificates in the admin console at `https://login.tailscale.com/admin/dns`, then run `serve --tailscale` once more. |
+| `No Zyn AI server is running here. Start it: … serve` | `pair` found no server on this port. | Start one, or pass the server's `--port` and `--data-dir`. |
+| `Get a pairing code: zynai pair` and no code | The server runs as a service or under `docker compose logs`, where codes stay out of logs. | Run that command in a terminal. |
+| "This shared server takes no pairing commands from this machine." | The server runs with `ZYNAI_LOOPBACK_TRUST=service`. | Let people sign in with their email (`zynai access add you@example.com`), or pair from a signed-in admin's Settings. |
 
 ## Reference
 
-The rest of this page explains each part in detail.
+Everything after this point goes through each part one by one.
 
 ## What works headless (and what doesn't)
 
-Runs fully on a server:
+These run fully on a server:
 
-- every engine CLI (Claude, Codex, custom ACP engines — install and
-  log them in **on the server**), and Grok Build, which needs no install and
-  signs in through its link
-- chats, rooms, bot-to-bot coordination, routines (they keep running with
-  every laptop on the planet closed — this is the point)
-- connected apps / custom MCP servers, webhooks, Company Brain
-- computer use on **cloud or container computers** (the bot's computer runs
-  server-side anyway)
-- text-to-speech (with a key), the web UI (the server serves it itself)
+- Each engine CLI (Claude, Codex, bring-your-own ACP engines), installed and
+  signed in on the server itself, plus Grok Build, which has nothing to install
+  and signs in through its own link.
+- Conversations, rooms, coordination between bots, and routines, which keep
+  running with every laptop closed. That is the point of a server.
+- Connected apps and custom MCP servers, webhooks, and shared team memory.
+- Computer use on cloud desktops (the bot's own VPS). Private desktops need a
+  Docker or Podman that the server itself can reach, which the published Docker
+  image cannot.
+- Text-to-speech with a key, plus the web UI, which the server hands out itself.
 
-- a browser for bots, once the engine is installed on the server
-  (`npx zigbot browser install`, or nothing to do in the Docker image,
-  which ships it): each bot gets its own isolated, persistent session.
-  Watching it live from the app is the next step (docs/plans/browser-engine.md).
-  It reaches the public internet and the dev servers a bot starts itself,
-  not this server's network or other services unless `browserEngine.egress.allow`
-  lists them ([what a bot's browser can reach](browser-packaging.md#what-a-bots-browser-can-reach)).
+- web browsing for bots, once the server has a browser installed
+  (`npx zynai browser install`, or nothing to do in the Docker image,
+  which already ships the browser engine). Every bot is given a separate long-lived session of its own.
+  Watching it live from the app is the next step.
+  A bot's browser can reach the open internet and any dev server the bot itself
+  launches, but not this server's own network or other services, unless they are
+  listed in `browserEngine.egress.allow`. The page
+  [what a bot's browser is allowed to reach](browser-packaging.md#what-a-bots-browser-can-reach)
+  has the details.
 
-Desktop-only for now (needs the Mac/Linux app):
+For now, only the desktop app has these (Mac or Linux build required):
 
-- dictation/voice, controlling the host desktop
+- dictation or voice input, and control of the host desktop
 
 ## Ways in, in detail
 
-`npx zigbot start` (or plain `npx zigbot`) is the guided start. It
-asks for AI access, an account or API key, and the default model, then opens
-the workspace in this machine's browser. `setup` only configures, and `serve`
-starts without questions from the saved configuration and the flags you give
-it (for services and scripts). The [setup guide](cli-onboarding.md) explains
-the choices. The npm package does not include engine CLIs (`claude`,
-`codex`, …); setup can install and sign in the supported ones. Run setup,
-engine sign-ins and the server as the same unprivileged user: engine
-credentials live in that user's home, not all under `.zigbot`. For a
-Linux service, the [VPS guide](deploy-vps.md#before-you-start) covers the
-account, engines and browser libraries. After installing browser libraries
-as administrator, run `npx zigbot browser install` as the service user
+`npx zynai start` (or plain `npx zynai`) is the guided start. It
+connects an AI on a first run (a provider, then a model) and, if you like, a
+phone. Afterwards the workspace opens in this computer's browser. `setup` on
+its own only configures. `start` starts with the choices setup saved and opens
+the browser. `serve` asks nothing: it starts from the saved configuration plus
+the flags you pass, which suits services and scripts. For the choices, see the
+[setup guide](cli-onboarding.md). The npm package ships no
+engine CLIs (`claude`, `codex`, …); for the supported ones, `setup` can do the
+install and the sign-in. Run setup, the engine logins and the server as one and
+the same unprivileged user, because each engine
+credentials live in that user's home, not all under `.zynai`. For a
+Linux service, see the [VPS guide](deploy-vps.md#before-you-start) for the
+service account, the engines, and the libraries a browser needs. After installing browser libraries
+as administrator, run `npx zynai browser install` as the service user
 too.
 
-- **`--public-url URL`**: you already have HTTPS in front. The address must
-  be https, or http on a private network. After start, `serve` fetches
-  `URL/.well-known/openmausbot/environment` and prints whether it answers
-  with this server's own id. The pairing link uses that address either way.
-- **`--domain NAME`**: point the domain's A record at this machine and open
-  ports 80 and 443. The server downloads a pinned Caddy once into its data
-  dir, writes the same Caddyfile the Docker stack uses, runs it as a child,
-  and Caddy gets and renews the certificate from Let's Encrypt. On Linux,
-  binding ports 80 and 443 as a normal user needs one privilege grant. When
-  Caddy reports the refusal, `serve` prints the exact `setcap` command to run
-  once.
-- **`--tailscale`**: needs Tailscale signed in. With HTTPS certificates off
-  for the tailnet (admin console → DNS), or `tailscale serve` not allowed for
-  this user, the server listens on this machine's own tailnet addresses at
-  `http://<name>:<port>` and answers only tailnet peers that use that exact
-  name. Otherwise `serve` checks that
-  no other Zig Bot server already answers on this machine's name. Then it
-  runs `tailscale serve --https=443 http://127.0.0.1:8799` in the foreground,
-  so the share ends when `serve` stops. If something already holds 443 in
-  `tailscale serve`, it uses 8443 (then 10000), and when the computer has a
-  private-network interface address it also keeps listening on
-  `http://<name>:<port>`, so addresses saved before still work. A marker file in the data dir lets the
-  next start turn off a share that a crashed run left behind. It never
-  touches a share you made yourself. Only devices on your tailnet can reach
-  it.
-- **`--lan`**: listens on every IPv4 address and drops any connection whose
-  local or remote end isn't private (loopback, 10/8, 172.16/12, 192.168/16,
-  100.64/10, link-local). The link uses this network's address, read again
-  for every code, so a new Wi-Fi network needs no restart. Docker bridges, VM
-  networks and VPN tunnels are skipped. A machine with no private address
-  says so and stays on loopback. Plain http travels in clear, so use it only
-  on a network you trust.
-- **`--tunnel`** (not available yet: the hosted accounts and tunnel service it needs is not running): `npx zigbot account login` will reserve an address
+- **`--public-url URL`**: for setups where HTTPS is already handled in front of
+  the server. The address can be https, or http within a private network. Once
+  running, `serve` fetches `URL/.well-known/zynai/environment` and reports whether the answer
+  contains this server's own id. Either way, the pairing link is built from that
+  address.
+- **`--domain NAME`**: start by pointing your domain's A record at this host,
+  and leave ports 80 and 443 open. A pinned Caddy build is downloaded once into
+  the server's data dir, and the server runs it as a child process using the
+  very Caddyfile of the Docker stack. Caddy takes care of getting and renewing
+  the Let's Encrypt certificate. On Linux, binding ports 80 and 443 without root
+  needs a single privilege grant: if Caddy is refused, run once the `setcap`
+  command that `serve` prints.
+- **`--tailscale`**: requires that you are signed in to Tailscale. Without HTTPS certificates on the
+  tailnet (admin console, DNS page), or when `tailscale serve` is forbidden for
+  this user, the server falls back to listening on this machine's tailnet
+  addresses, reachable at `http://<name>:<port>`; tailnet peers get an answer
+  only if they use that exact name.
+  When certificates are available, `serve` first checks that no other Zyn AI
+  server responds under this machine's name and then starts
+  `tailscale serve --https=443 http://127.0.0.1:8799` in the foreground, so the
+  share disappears once `serve` stops. Port 443 being occupied makes it try 8443
+  and after that 10000. On a computer that has a private-network interface address, the server
+  additionally listens on `http://<name>:<port>`, which keeps previously saved
+  addresses working. When a run crashes and leaves its share behind, the next
+  start removes it, guided by a marker file in the data dir. Shares you set up
+  by hand are left alone. Only tailnet devices can reach it.
+- **`--lan`**: the server binds every IPv4 address, yet it drops any connection
+  with a local or remote end outside the private ranges (`10/8`,
+  `172.16/12`, `192.168/16`, `100.64/10`, loopback and link-local). The address
+  placed in the link belongs to this network and is looked up anew whenever a
+  code is made, so switching to another Wi-Fi requires no restart. VPN tunnels,
+  virtual-machine networks and Docker bridges are skipped. Should no private
+  address exist, the server reports that and remains on loopback. Plain http
+  carries no encryption, which makes it suitable for a trusted network only.
+- **`--tunnel`** (not available yet: the hosted accounts and tunnel service it needs is not running): `npx zynai account login` will reserve an address
   for this machine (an emailed code signs it
-  in). `serve --tunnel` connects it through a Cloudflare tunnel, the same one
-  the desktop app uses for its companion. The first run downloads
-  `cloudflared` (pinned version and digest) into the data dir. Only traffic
-  through the tunnel reaches the server, and it still has to pair: the tunnel
-  lands on a separate listener that the server treats as "through a proxy",
-  never as the owner. That listener gzips JSON replies of 1 KB or more when
-  the client accepts gzip; the loopback port never compresses.
-  `npx zigbot account logout` releases the address. The account credentials
-  live in `~/.zigbot/tunnel-account.json` (mode 0600). Started from a
-  fleet or a container, where nobody can type an emailed code? Set
-  `ZIGBOT_INSTALLATION_CREDENTIAL` to the installation credential the fleet
-  issued and skip `login`. The address and connector token are fetched at
-  every start, and nothing is written to disk. A rejected credential stops
-  the start with a clear message rather than serving locally.
+  in).
+  `serve --tunnel` publishes it through a Cloudflare tunnel, the kind the desktop
+  app relies on for its companion. The first run fetches `cloudflared` (version
+  and digest pinned) into the data dir. Only tunnel traffic gets in, and visitors
+  must still pair: the tunnel enters through its own listener, which the server
+  regards as sitting behind a proxy and never as the owner. On that listener,
+  JSON replies of 1 KB or larger are gzipped whenever the client allows, while
+  the loopback port never compresses.
+  `npx zynai account logout` releases the address. The account credentials
+  live in `~/.zynai/tunnel-account.json` (mode 0600). Started from a
+  fleet machine or container, where nobody can enter a mailed code? Set
+  `ZYNAI_INSTALLATION_CREDENTIAL` to the installation credential the fleet
+  issued, and `login` is skipped. Both the address and the connector token are
+  obtained on every start, with nothing persisted. If the credential is refused,
+  the start aborts with an explicit message instead of serving locally only.
 
-Later: `npx zigbot pair --label "Kitchen iPad"` for another device
-(`--phone` for one that may chat but not change settings), and
-`npx zigbot devices` to see or sign them out. `zigbot serve` is a
-plain foreground process. For unattended use, run `service install` (above)
-or follow the [systemd example](deploy-vps.md#keep-it-running). Restarting a
-service never downloads a new release on its own.
+Later: `npx zynai pair --label "Kitchen iPad"` for another device
+(add `--phone` for a device allowed to chat but not to change settings), and
+`npx zynai devices` to see or sign them out. `zynai serve` is a
+plain foreground process. To keep it going unattended, either run `service
+install` (covered earlier) or set up the unit from the [systemd
+example](deploy-vps.md#keep-it-running). Restarting the service does not fetch
+updates automatically.
 
 ## Connect ChatGPT from the browser
 
-A browser paired with Full access can connect an installed Codex CLI without opening a
-terminal: **Settings → AI → Providers → Codex → Connect ChatGPT**. OMB starts
-`codex login --device-auth` on the server and shows a one-time code. Choose
-**Open ChatGPT sign-in**, enter the code on OpenAI's page, and complete sign-in
-with your own account. OMB checks for completion and refreshes the model list.
-You can cancel or request a fresh code after it expires.
+To connect Codex in a browser, you need Full access pairing and a Codex CLI that
+is already installed. No terminal is involved. Go to
+`Settings → AI → Providers → Codex → Connect ChatGPT`. On the server, Zyn AI
+starts `codex login --device-auth` and shows you a code that works once. Pick
+**`Open ChatGPT sign-in`**, type the code into OpenAI's page, and sign in as
+yourself. Once you finish, Zyn AI notices and reloads the model list. An
+expired code can be replaced with a fresh one, and **Cancel sign-in** drops the
+attempt.
 
-The server still needs Codex installed and runs it as the same operating-system
-user as OMB. Your password never goes through OMB; Codex stores its credentials
-on the server. Treat server access and backups as sensitive. Device-code login
-may need enabling in ChatGPT security settings or by your workspace admin; see
-[OpenAI's headless authentication guide](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
-Subscription limits still apply. This browser flow is currently for Codex;
-other providers retain their existing sign-in methods.
+Install Codex on the server first; it runs under the same OS account as Zyn AI. Your password never passes through Zyn AI. Codex keeps its credentials on the
+server, so treat server access and backups with care. Device-code sign-in might need enabling in ChatGPT Settings → Security,
+or by the workspace admin;
+[OpenAI's headless authentication guide](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)
+explains how. Subscription limits stay in force. For now only Codex offers this
+in-browser flow, while the other providers keep their own ways to sign in.
 
-Once connected, Settings shows the account email when Codex can report it.
-To switch accounts, open **Manage account and sign-in** under that line
-and choose **Sign out of ChatGPT**: OMB runs `codex logout` on the server as
-the same user and confirms with `codex login status`. New ChatGPT tasks need
-a connected account. Stop running Codex tasks before switching: sign-out does
-not cancel work already in progress. API-key logins are not removed by this
-ChatGPT-specific action. A sign-in another browser is still completing is never
-pulled away; finish or cancel it first.
+Once connected, Settings shows the account email whenever Codex can provide it.
+To switch accounts, open the link `Manage account or sign out` below that line,
+choose **Sign out**, and confirm the dialog titled `Sign out of ChatGPT?`. On the
+server, Zyn AI runs `codex logout` as that same user and confirms the outcome
+with `codex login status`. Stop any running Codex tasks before signing out,
+since new ChatGPT tasks need a connected account and signing out does not cancel
+work already underway. API-key logins are not removed. A sign-in that is already underway in
+another browser cannot be taken over from here. Complete it, or cancel it, in
+that other browser.
 
 ## Connect a custom domain in Settings
 
-For a self-hosted server, open **Settings → Remote access → Connect your
-domain** from a browser paired with Full access. This is an address-setting and verification
-flow, not a DNS or hosting service. Enter the domain to see a compact DNS record
-with copy buttons for **Type**, **Name / Host**, and **Value / IP**. The full
-hostname is shown; providers that already append the DNS zone need only the
-relative name (or `@` at the zone root). Server/proxy instructions are under
-**Advanced server setup**.
+On a server you run yourself (Advanced mode, a browser paired with Full access),
+open `Settings → Overview → Address`. It merely records and checks an address;
+it is not a DNS or hosting service. Typing the domain brings up a small DNS record card
+with copy buttons for the fields **`Type`**, **`Name / Host`** and
+**`Value / IP`**. Because the full hostname is displayed, a provider that adds
+the zone on its own should be given only the relative label, or `@` for the apex
+of the zone. The
+server and proxy instructions sit under **Advanced server setup**.
 
-The IP comes from this server's network interfaces, never the browser, tunnel
-hostname or an IP-echo service. Only a single unambiguous public IPv4 is shown.
-For containers/NAT or hosts with multiple public addresses, an administrator can
-set `ZIGBOT_PUBLIC_IPV4` to the public IPv4 of the HTTPS proxy and restart OMB.
-This is a display hint, not proof of reachability; verification still checks
-HTTPS and the workspace identity. If the IP is missing or invalid, the UI asks
-for administrator help instead of inventing a DNS value.
+The address comes from this server's network interfaces. The browser, a tunnel
+hostname and IP-echo services are never used for it. It appears only when exactly
+one unambiguous public IPv4 exists. If containers, NAT or several public
+addresses get in the way, an administrator can
+set `ZYNAI_PUBLIC_IPV4` to the public IPv4 of the HTTPS proxy and restart Zyn AI.
+Treat the IP shown as a hint only. It proves nothing about reachability: the
+verification step still covers HTTPS and the workspace identity. When the IP is
+absent or invalid, the page sends the person to an administrator and does not
+make up a DNS value. Setting up the domain takes three steps:
 
-To configure the connection:
+1. **DNS:** create an **A** record from the chosen name to the server's public
+   IPv4. Add an **AAAA** record only when IPv6 truly reaches this same server.
+2. **HTTPS:** terminate it in a reverse proxy such as Caddy. The reference is the
+   [supplied Caddyfile](../deploy/Caddyfile); the sample shown in Settings fills
+   in your real app and webhook ports. Whatever proxy you use must keep Zyn AI
+   on loopback, pass on the original Host and proxy headers, and leave event
+   streams unbuffered. Caddy needs inbound 80 and 443 to run its normal
+   certificate routine. In containers, use the Docker recipe further down so
+   Caddy can see the loopback listener.
+3. **Connect:** type `bots.yourcompany.com` (a bare `https://` origin also
+   works) and press `Connect domain`. Zyn AI verifies HTTPS and the workspace
+   identity at that name before storing anything. A wrong name leaves the
+   current address untouched.
 
-1. Point your chosen name's DNS **A** record at the server's public IPv4 address.
-   Add **AAAA** only when IPv6 routes to the same server.
-2. Configure HTTPS with a reverse proxy such as Caddy. The Settings example uses
-   your actual app and webhook ports; the [supplied Caddyfile](../deploy/Caddyfile)
-   is the reference. Keep OMB listening on loopback, forward the original Host
-   and proxy headers, and keep event streams unbuffered. Caddy needs incoming
-   ports 80/443 for its usual certificate setup. For containers, follow the
-   Docker recipe below so Caddy can reach the loopback listener.
-3. Enter `bots.yourcompany.com` (or its bare `https://` origin) and choose
-   **Connect domain**. OMB checks HTTPS and the workspace identity at that
-   domain before saving it. An incorrect domain leaves the existing address
-   unchanged.
+A saved custom address takes priority over the configured public address when
+Zyn AI makes **new server pairing links**. Removing it restores the fallback,
+when there is one. Neither action touches DNS, the proxy, bots, conversations or
+live sessions. A different browser origin has to be paired again, so keep the
+old tab open until the new address works. The setting does not change
+`ZYNAI_WEBHOOK_PUBLIC_URL`, existing webhook URLs, or the desktop companion's
+managed connection. It is meant for self-hosted servers and does not touch the
+managed phone endpoint of the desktop app.
 
-The saved custom address takes precedence over the server's configured public
-address for **new server pairing links**. Removing it restores that fallback
-address, if any; neither action changes DNS, the proxy, bots, conversations, or
-existing sessions. A different browser origin needs its own pairing, so keep
-your original tab open until the new one works. The setting does not change
-`ZIGBOT_WEBHOOK_PUBLIC_URL`, existing webhook URLs, or the desktop companion's
-managed connection. This feature is for self-hosted servers, not the desktop
-app's managed phone endpoint.
+## `Docker` (with HTTPS on your own domain)
 
-## Docker (with HTTPS on your own domain)
+Looking for a single rootless Podman engine that runs the server, Caddy and each
+bot's desktop? The optional [full-stack Podman
+recipe](../deploy/podman/README.md) (Windows/WSL2 and Linux x64) covers it,
+apart from the Docker deployment described next.
 
-For a single rootless Podman engine running the server, Caddy, and per-bot
-desktops, see the optional [Podman full-stack recipe](../deploy/podman/README.md)
-for Windows/WSL2 and Linux x64. It is separate from the Docker deployment below.
-
-For local Docker Desktop or private Tailscale access without a public domain,
-use the [local Compose setup](../deploy/local/README.md). It defaults to
-`http://localhost:8080` and supports optional `.env` overrides.
+If you only want Docker Desktop on your own computer, or Tailscale-only access
+without a public domain, the simpler fit is the [Compose setup for local
+use](../deploy/local/README.md).
+By default it serves `http://localhost:8080`, and a `.env` file can override its
+settings.
 
 On Ubuntu, the [installer](deploy-vps.md#quick-start-one-command-on-your-own-domain)
-sets this up with one command, keeping the data in `/opt/zigbot/data`.
-The rest of this section is the same setup by hand.
+sets this up with one command, keeping the data in `/opt/zynai/data`.
+What follows is that same setup carried out by hand.
 
-One tenant = one container for the server plus Caddy for HTTPS.
-Requirements: Docker with Compose, a DNS name pointing at the machine, and
-ports 80/443 open. The clone needs access to the Zig Bot source repository,
+One tenant is a single container running the server together with Caddy, which
+handles HTTPS. You need Docker with Compose, a DNS name that points at the
+machine, and
+ports 80/443 open. The clone needs access to the Zyn AI source repository,
 which is private.
 
 ```sh
-git clone https://github.com/Ayyappan9115/zigbot && cd zigbot/deploy
-cp .env.example .env            # set DOMAIN
-docker compose pull omb && docker compose up -d
+git clone https://github.com/Ayyappan9115/zyn-ai && cd zynai/deploy
+cp .env.example .env                     # DOMAIN has to be set
+docker compose pull zynai                  # fetch the image
+docker compose up -d
 ```
 
-That starts `ghcr.io/ayyappan9115/zigbot:latest`, a development build. It
+That starts `ghcr.io/ayyappan9115/zyn-ai:latest`, a development build. It
 is not for a server you rely on, and there is no `stable` version yet for
 `./update.sh` to move to. To build from your checkout instead:
 `docker compose up -d --build`. The
-build needs about 6 GB of memory: on a smaller server, add swap first or use
-the published image.
+build needs about 6 GB of memory, so with less RAM, add swap beforehand or pull
+the published image instead.
 
-Then sign the engine CLIs in **inside the container** (their logins live on
-the `data` volume, so they survive restarts and image upgrades) and mint a
-pairing code for your first device:
-
-```sh
-docker compose exec omb claude                       # each CLI you listed in ENGINES
-docker compose exec omb zigbot pair             # prints a code, a link and a QR
-```
-
-Paste the link (`https://<DOMAIN>/pair#code=…`) into Zig Bot under **＋ →
-Connect to another computer**, or open it in a browser, and it is paired; see "Using it from your computer" for what a session is. Webhook
-URLs (`https://<DOMAIN>/hooks/wh_…`) work without a session, and that is the
-base the app prints on new hooks because the stack sets
-`ZIGBOT_WEBHOOK_PUBLIC_URL`.
-
-What the stack does, so you can adapt it:
-
-- [`Dockerfile`](../Dockerfile) builds the UI and the self-contained
-  server bundle, and runs them as an unprivileged user with `HOME=/data`.
-  `--build-arg ENGINES="…"` (or `ENGINES=` in `.env`) bakes engine CLIs
-  into the image.
-- [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) runs Caddy
-  in its own container. It reaches the server over two Unix sockets in a
-  shared in-memory volume (`ZIGBOT_TUNNEL_SOCKET`, `ZIGBOT_WEBHOOK_SOCKET`), so the
-  server never binds anything but loopback, and a request that comes through
-  Caddy is a remote one, as one through any proxy is. Caddy used to share the
-  server's network instead; then a server container restarted on its own (a
-  crash, `docker compose restart`, `stop omb`) came back in a new network and
-  left Caddy refusing HTTPS in the old one while both showed healthy.
-- [`deploy/Caddyfile`](../deploy/Caddyfile) terminates TLS and forwards
-  the real `Host` plus `X-Forwarded-For`/`X-Forwarded-Proto`; the server's
-  own pairing is the login. It adds no password: a Caddy password would
-  refuse clients that send their own `Authorization` header. For a second
-  wall, use a tailnet or a firewall.
-
-Update with `git pull && ./update.sh`: it copies the data aside, starts the
-stable version, and puts the old version and the data back if the new one
-does not come up healthy ([what it does, step by step](deploy-vps.md#update)).
-A build from source updates with `git pull && docker compose up -d --build`.
-State (chats, routines, engine logins, paired sessions) is on the `data`
-volume; back that up.
-
-The published image installs the current Chrome for Testing whenever a new
-Stable ships. A build from source keeps the Chrome (and any `ENGINES`) it
-installed first, because those layers sit beneath the app and stay cached
-across code changes. To pick up the current ones, rebuild with a new tag:
+Sign each engine CLI in inside the container (the `data` volume keeps those
+logins across restarts and image upgrades), Then, to get your first device
+connected, create a one-time code:
 
 ```sh
-docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) omb && docker compose up -d
+docker compose exec zynai claude                  # repeat for each CLI listed in ENGINES
+docker compose exec zynai zynai pair             # prints a code, a link and a QR
 ```
 
-## Running on a container platform (Railway, Render, Kubernetes, Cloud Run)
+Put the link `https://<DOMAIN>/pair#code=…` into Zyn AI via
+`＋ → Connect to another computer`, or open it in a browser, and the device is
+paired. For what a session is, see the section "Using it from your computer".
+Webhook URLs of the form `https://<DOMAIN>/hooks/wh_…` need no session. That
+address is the base the app shows on new hooks, because the stack sets
+`ZYNAI_WEBHOOK_PUBLIC_URL`.
 
-These platforms run the image's own command, with no `--init`, and usually
-with a 64 MB `/dev/shm` and a limit on how many processes the container may
-hold. The server image (`ghcr.io/ayyappan9115/zigbot`) is built for that:
+To adapt the stack, it helps to know what each file does:
 
-- **It brings its own init.** tini is the image's entrypoint and collects
-  the processes that bots' engines, browsers and shell commands leave behind.
-  Without one they stay in the process table as zombies until the container's
-  limit is reached, and then nothing new can start: bots fail with
-  `spawn EAGAIN`. Keep the image's entrypoint when you set a start command.
-  If your platform replaces it, the server says so in one line at start and
-  starts itself again under the image's tini, which then stays process 1; an
-  init of the platform's own on top (`docker run --init`, Compose's
-  `init: true`) does no harm. A command you give the container runs as
-  written, so start it with `zigbot …` or `node …`
-  (`docker run --rm ghcr.io/ayyappan9115/zigbot zigbot --version`):
-  a bare `--version` or `dist-server/zigbot.js`, which older images
-  passed on to Node, no longer starts.
-- **Chrome does not need a larger `/dev/shm`.** Where `/dev/shm` is under
-  512 MB the bots' browser keeps its shared memory in `/tmp`, so there is
-  nothing to set. `/tmp` is slower, and where it is itself in memory (Cloud
-  Run) it counts against the container's memory limit; a 512 MB `/dev/shm`,
-  where your platform lets you set one, avoids both.
-- **Mount a volume at `/data`.** Engine sign-ins and all of Zig Bot's
-  state live there.
-- **Give the platform a way in.** The server listens on `127.0.0.1` inside
-  the container, which a proxy outside the container cannot reach. Any one
-  of these works:
-  - `ZIGBOT_LAN=1`: the server listens on every IPv4 address, on `ZIGBOT_PORT`
-    (8799 unless you set it; point the platform there). It still drops any
-    connection whose either end is not a private address (10/8, 172.16/12,
-    192.168/16, 100.64/10, link-local), so it answers a proxy that reaches
-    the container over a private network, such as an ingress controller
-    inside a Kubernetes cluster, and refuses one that arrives from a public
-    address: check which your platform's does. Every request through it is
-    a remote one and has to pair.
-  - A proxy next to the server (a sidecar in the same Kubernetes pod or
-    Cloud Run service): share an in-memory volume between the two, set
-    `ZIGBOT_TUNNEL_SOCKET` to a socket in it, and point the proxy at that
-    socket, as [the Compose setup](#docker-with-https-on-your-own-domain)'s
-    Caddy does. A sidecar can reach `127.0.0.1:8799` too, but then it must
-    add `X-Forwarded-For` to every request (Caddy does): a loopback request
-    with no forwarding header and a loopback `Host` is taken to be the
-    server's owner.
-  - A tunnel that dials out, so nothing has to reach the container:
-    `zigbot serve --tunnel` as the start command, once its hosted service runs
+- [`Dockerfile`](../Dockerfile) builds the UI and a self-contained server bundle
+  and runs both as an unprivileged user with `HOME=/data`. To build engine CLIs
+  into the image, pass `--build-arg ENGINES="…"` (or set `ENGINES=` in `.env`).
+- [`deploy/docker-compose.yml`](../deploy/docker-compose.yml) runs Caddy in a
+  container of its own, which talks to the server across two Unix sockets in a
+  shared in-memory volume (`ZYNAI_TUNNEL_SOCKET`, `ZYNAI_WEBHOOK_SOCKET`), so the
+  the server itself binds to loopback only, and a request reaching it by way of
+  Caddy is counted as remote, just as with any proxy. Caddy does not join the server's
+  network. The reason is that after a restart of the server container (crash,
+  `docker compose restart`, `stop zynai`) it is placed in a different network, and
+  a Caddy that had shared the old one would go on rejecting HTTPS there while
+  both reported healthy.
+- [`deploy/Caddyfile`](../deploy/Caddyfile) ends TLS and passes on the real
+  `Host` along with `X-Forwarded-For` and `X-Forwarded-Proto`. Sign-in is handled by
+  the server's own pairing. Caddy adds no password, because that would lock out
+  clients that send their own `Authorization` header; if you want another layer,
+  put a tailnet or a firewall in front.
+
+To update a source build, run `git pull && docker compose up -d --build`.
+With a published image, run `git pull && ./update.sh` instead. The script saves
+a copy of your data first, then launches the stable build; if that build never
+reports healthy, you are returned to the earlier release with your data as it
+was. Back up the `data` volume, since all
+state lives there: chats, routines, engine logins and paired sessions. Each step
+is laid out in the [step-by-step breakdown](deploy-vps.md#update).
+
+Each new Stable release of the published image ships the newest Chrome for
+Testing. A source build holds on to the Chrome (and any `ENGINES`) of its first
+build: those layers lie under the app, so code changes leave them cached. A
+rebuild with a new tag brings current versions:
+
+```sh
+docker compose build --build-arg CHROME_CACHE_TAG=$(date +%F) zynai
+docker compose up -d
+```
+
+## Running on a container platform (`Railway`, `Render`, `Kubernetes`, `Cloud Run`)
+
+Container platforms run the image's own command, skip `--init`, and usually
+provide a 64 MB `/dev/shm` as well as a limit on the number of processes the
+container may
+hold. The server image (`ghcr.io/ayyappan9115/zyn-ai`) is built for that:
+
+- **The image ships its own init process.** tini is set as the entrypoint and
+  reaps whatever processes bot engines, browsers and shell commands abandon.
+  Without an init they accumulate as zombies until the container hits its limit,
+  after which no new process can start, and bots fail on `spawn EAGAIN`. Leave
+  the image's entrypoint in place when you set a start command. Should the
+  platform override it, the server logs one line at startup saying so and
+  restarts itself under the image's tini, which stays process 1. A platform init
+  on top (`docker run --init`, Compose `init: true`) does no harm. Any command
+  passed to the container runs as
+  written, so start it with `zynai …` or `node …`
+  (`docker run --rm ghcr.io/ayyappan9115/zyn-ai zynai --version`):
+  a bare `--version` or `dist-server/zynai.js`, which older images
+  passed on to Node, do not start.
+- **Chrome wants no larger `/dev/shm`.** If `/dev/shm` is under 512 MB, the
+  browser that bots use keeps its shared memory in `/tmp` instead, so there is
+  nothing to set up. `/tmp` is slower, and on platforms where it lives in memory
+  (Cloud Run) it eats into the container's memory allowance. A 512 MB
+  `/dev/shm`, where the platform lets you set one, avoids both drawbacks.
+- **Mount a volume on `/data`.** Engine logins and every piece of Zyn AI state
+  are kept there.
+- **Give the platform a way in.** Inside the container the server listens on
+  `127.0.0.1`, which a proxy living outside the container cannot reach. Any one
+  option below fixes that:
+  - `ZYNAI_LAN=1`: the server listens on every IPv4 address, on `ZYNAI_PORT`
+    (8799 by default, so point the platform at that). A connection whose end is
+    non-private (`10/8`, `172.16/12`, `192.168/16`, `100.64/10`, link-local) is
+    still dropped. An ingress controller (say, in a Kubernetes cluster) that
+    reaches the container across a private network is therefore served, but one
+    coming from a public address is turned away. Find out which of these your
+    platform does. All requests through it count as remote and must pair.
+  - A proxy beside the server (a sidecar in one Kubernetes pod, or inside a
+    single Cloud Run service): mount one shared in-memory volume into both, and
+    set
+    `ZYNAI_TUNNEL_SOCKET` to a socket in it, and point the proxy at that
+    socket, which is how [the Compose setup](#docker-with-https-on-your-own-domain)'s
+    Caddy reaches it. Alternatively, a sidecar may use `127.0.0.1:8799`, but it
+    must then add `X-Forwarded-For` to every request (Caddy does so itself),
+    because a request that originates on loopback, lacks a forwarding header and
+    carries a loopback `Host` counts as the server's owner.
+  - An outbound tunnel, so that nothing has to reach the container:
+    `zynai serve --tunnel` as the start command, once its hosted service runs
     (not available yet; see [`--tunnel`](#ways-in-in-detail)).
 
-**How many processes and how much memory.** A container's process limit
-(`pids.max`; Docker's `--pids-limit`, Kubernetes' `podPidsLimit`) counts
-threads, not only processes, and every bot that is working holds an engine
-and the small helper programs that give it its tools:
+**Process and memory budget.** A container's process limit
+(`pids.max`; Docker `--pids-limit`, Kubernetes `podPidsLimit`) counts threads
+too, not only processes. A working bot carries an engine plus small helper
+programs for its tools, so budget like this:
 
-| What | Processes | Counted against the limit | Memory |
-| --- | --- | --- | --- |
-| The server itself | 3 | about 20 | about 1 GB |
-| Each bot that is working | 6 or more | about 45, more while it runs commands | about 700 MB |
-| Each open browser | about 13 | about 165 | about 400 MB |
+| Part | Processes | Counts toward the limit | Memory |
+|---|---|---|---|
+| Server alone | 3 | roughly 20 | roughly 1 GB |
+| Per working bot | 6 or more | roughly 45, and higher while it runs commands | roughly 700 MB |
+| Per open browser | roughly 13 | roughly 170 | roughly 400 MB |
 
-An engine stays loaded for ten minutes after its bot's last turn, so count
-the bots that work within the same ten minutes, not only in the same second.
-Leave room for the commands bots run: budget about 80 per working bot.
+Count bots by a ten-minute window: once a bot finishes a turn, its engine stays
+loaded for another ten minutes. Allow extra headroom for the commands bots
+launch, roughly 80 for each working bot.
 
-| Bots working at once | Process limit to ask for | Memory |
-| --- | --- | --- |
-| 5 | 1,024 | 6 GB |
-| 10 | 2,048 | 10 GB |
-| 20 | 4,096 | 18 GB |
-| 34 | 4,096 | 28 GB |
+| Busy bots | Process limit to request | Memory |
+|---|---|---|
+| 5 bots | 1,024 processes | 6 GB |
+| 10 bots | 2,048 processes | 10 GB |
+| 20 bots | 4,096 processes | 18 GB |
+| 34 bots | 4,096 processes | 28 GB |
 
-The limit column includes two open browsers. A server opens more when its
-limits leave room for them (at most 40% of the process limit and of the memory
-go to browsers; `ZIGBOT_BROWSER_MAX_RUNNING` sets the number instead), and each
-new browser also waits for room for its processes, as a turn does. If
-your platform's limit is fixed and lower than the row you need, the server
-still works: fewer bots run at the same moment and the others wait.
+Two open browsers are already included in those limits. The server starts more of
+them whenever limits allow (up to 40% of the process cap, and 40% of the memory
+go to browsers; `ZYNAI_BROWSER_MAX_RUNNING` sets the number instead), and each
+new browser likewise queues for room for its processes, just like a turn. A
+platform with a fixed cap below the row you need still works: the server runs
+fewer bots at once and queues the rest.
 
-**Turns wait for room instead of failing.** In a container that was given a
-memory limit or a process limit, the server holds a turn back while its
-engine would not fit, and starts it by itself when there is room:
+**Turns wait for room instead of failing.** Given a container with a memory or
+process cap, the server postpones a turn whose engine would not fit and starts it
+automatically once space frees up:
 
-- It reads the container's own limits (cgroup `memory.max` and `pids.max`,
-  v1 or v2) and what is used now, never the host machine's totals.
-- Before it makes a turn wait it closes an engine no turn is using. An idle
-  engine otherwise stays loaded for ten minutes for the conversation in
-  front of you and thirty seconds for work nobody is watching (a teammate's
-  task, a routine), and no more stay idle than fit beside the ones working.
-- A waiting turn says so in its chat ("Waiting for room on this server…"),
-  and again every ten minutes. A routine's run waits the same way; a routine
-  is never switched off for it.
-- A bot's browser opens only where its processes fit under the process
-  limit. Each open browser is counted at its full size for as long as it
-  runs, so one that a bot opens halfway through its turn is never missed.
-  With no room, the browser call waits up to 20 seconds, then tells the bot
-  that the server is close to its limit and to try again later.
-- If the system refuses to start a bot's engine anyway (`spawn EAGAIN`,
-  `EMFILE`, `ENOMEM`), or the kernel stops an engine for memory, that is the
-  server's shortage, not the AI's failure: nothing is sent to a backup AI
-  and no Chief is asked about it. The chat shows one line, the turn starts
-  again by itself once, half a minute later, behind the same wait, and only
-  if that fails too are you told. A failure that names its own cause (a usage
-  limit, a sign-in) is always shown as it is.
-- A new engine that says nothing for 90 seconds is stopped the same way only
-  while the server is short of room (its process limit nearly full, a start
-  refused since the engine began, or memory short) and only once the
-  engine and everything it started have stopped using the CPU. A slow first
-  start, such as an engine that `npx` is still installing, is left to finish
-  or to time out on its own.
+- The measurements come from the container's own cgroup values (`memory.max`,
+  `pids.max`, v1 or v2) plus current usage. Host-wide totals are never consulted.
+- Before postponing a turn, the server closes any engine that no turn is using.
+  Otherwise an idle engine stays loaded 10 minutes for the conversation you are
+  in and 30 seconds for unwatched work (a teammate's task, a routine). Idle
+  engines never exceed what fits alongside the working ones.
+- A postponed turn says so in its chat with this notice, placeholders as shown:
+  `Waiting for room on this server. In progress: {running}. Ahead in line: {ahead}. It starts on its own once there's room.`
+  The notice repeats every ten minutes. A routine run queues the same way, and
+  the routine itself is not disabled by it.
+- A bot's browser opens only if its processes fit inside the process cap. An open
+  browser counts at full size for its whole lifetime, so one opened in the middle
+  of a turn can't be overlooked. With no room, the browser call blocks for up to
+  20 seconds and then tells the bot the machine is near its ceiling, so the call
+  should be retried later.
+- If the OS refuses to start an engine regardless (`spawn EAGAIN`, `EMFILE`,
+  `ENOMEM`), or the kernel kills an engine for lack of memory, that is the server
+  being short, not the AI misbehaving. Nothing is handed to any backup AI, and no
+  Chief is consulted. The chat gets a single line, and the turn restarts itself
+  once after roughly 30 seconds, queued behind the same wait. Only a second
+  failure reaches the person. Failures with their own named cause (usage limit,
+  sign-in) are always shown unchanged.
+- A fresh engine that stays silent for over 90 seconds is stopped by the same
+  rule, but only while the server lacks room (process cap nearly full, a start
+  was refused since the engine began, or memory is short), and only after the
+  engine and everything it spawned have stopped using CPU. A slow first start,
+  for example an engine still being installed by `npx`, is left to finish or time
+  out on its own.
 
-`ZIGBOT_TURNS_MAX_RUNNING` sets how many turns run at once on the whole server:
+`ZYNAI_TURNS_MAX_RUNNING` sets how many turns run at once on the whole server:
 
 | Value | What it does |
-| --- | --- |
-| unset | In a container with a memory or process limit: a number worked out from those limits (below). Anywhere else: no limit, as before. |
-| `auto` | The worked-out number on any self-hosted server, with or without a container limit. |
-| a number | That many turns at once. The live checks on memory and processes still apply. |
-| `off` or `0` | No waiting at all. |
+|---|---|
+| unset | Inside a container that has a memory or process cap, the figure is worked out from those limits (see just below). Anywhere else, there is no limit. |
+| `auto` | Always the worked-out number, with or without a container cap, on any self-hosted server. |
+| a number you set | Exactly that many turns run side by side. The live memory and process checks still apply. |
+| `off` or `0` | Turns never wait. |
 
-The worked-out number is the smaller of two: the memory limit less a tenth
-(at least 320 MB), divided by 700 MB for an engine; and the process limit
-less a tenth (at least 32) and 40 for the server, divided by 60. A 4 GB
-container runs 5 turns at once, an 8 GB one 10; a process limit of 512 allows
-7, 1,024 allows 14, 4,096 allows 60. The desktop app never uses this setting,
-and a Zig Bot Cloud keeps its own rules.
+Two figures decide the worked-out number, and the lower one wins. One takes the
+memory limit, subtracts a tenth of it (never less than 320 MB), and divides what
+is left by 700 MB per engine. The other takes the process limit, subtracts a
+tenth (at least 32) and 40 more for the server itself, and divides by 60. For
+example, a 4 GB container runs 5 turns and 8 GB runs 10, while a process cap of
+512 gives 7, 1,024 gives 14, and 4,096 gives 60. The desktop app disregards the
+setting altogether, and a Zyn AI Cloud follows its own rules.
 
-On Kubernetes a pod's process limit (`podPidsLimit`) is set above the
-container, where the server cannot read it. The server then learns it from
-the first refused start and holds turns below that count for the next half
-hour; set `ZIGBOT_TURNS_MAX_RUNNING` to a number to avoid that first refusal.
+On Kubernetes, a pod's `podPidsLimit` sits above the container, out of the
+server's sight. So the server learns the limit from the first refused start and
+keeps turns under that count for the next half
+hour; set `ZYNAI_TURNS_MAX_RUNNING` to a number to avoid that first refusal.
 
-**Reading how close the server is.** At start the server logs one line with
-what it found, for example `processes: process 1 is an init; limits:
-processes and threads 512, memory 4096 MB, ulimit -u unlimited, /dev/shm 64
-MB`. It logs one more line the first time it passes 80% of its process limit,
-one the first time it passes 80% of its memory limit, and one the first time
-more than 20 exited processes are waiting to be collected (which means the
-container has no init). `GET
-/api/diagnostics/performance` and the performance part of a problem report
-carry a "Process room" block: what process 1 is, the limits, how many
-processes, threads, zombies and open files there are now and at their most
-since start (engines by kind, browser, tool servers, commands, other; sampled
-each minute, and the kernel's own exact high-water marks where cgroup v2
-keeps them), how
-many turns run and wait and the longest wait, and counts since start of
-turns that waited, starts the system refused by error code, engines that
-never came up, and processes that had to be force-stopped or outlived their
-turn. It holds numbers and fixed words only: no command line, path, bot name
-or message.
+**Reading how close the server is.** When it starts, the server writes one log
+line summing up what it detected, such as
+`processes: process 1 is an init; limits: processes and threads 512, memory 4096 MB, ulimit -u unlimited, /dev/shm 64 MB`.
+Further lines follow the first time use crosses 80% of the process limit, the
+first time it passes 80% of the memory limit, and the first time more than 20
+dead processes await collection (meaning the container has no init).
+`GET /api/diagnostics/performance`, and likewise the performance section of a
+problem report, includes a "Process room" block. It names who process 1 is and
+the limits, and counts processes, threads, zombies and open files, now and at
+their peak since start (engines split by kind, the browser, tool servers,
+commands, and an other bucket; one sample per minute, plus the kernel's exact
+high-water marks where cgroup v2 offers them). It also reports the turns running
+and waiting, the longest wait so far, and start-up tallies: turns that had to
+wait, starts refused by the system (per error code), engines that failed to come
+up, and processes force-stopped or outliving their turn. It contains only
+numbers and fixed words, and nothing such as a command line, a path, a bot's name
+or its messages.
 
-**Per bot.** The same report carries each bot's share, taken from the same
-process list (no extra work per bot): its processes, threads, resident memory
-(now and at its most since start) and CPU time, counting its engine, what the
-engine started (including what outlived its turn in the engine's process group
-or session) and its own browser. An engine or browser several bots share (a
-shared engine process, a browser profile used by more than one bot) is counted
-once as "shared", never against any one bot. The report shows the ten bots
-using the most memory; `GET /api/diagnostics/bots` (admin only) lists every
-bot. Bot ids and numbers only.
+**Per bot.** In that report, each bot also gets its share, derived from that one
+process list (nothing extra is done per bot): processes, threads, resident
+memory (now and at peak since start) and CPU time. It covers the engine, whatever
+the engine spawned (including leftovers that outlived the turn, found through
+the engine's process group or session) and the bot's own browser. Any engine or
+browser shared by several bots (one engine process serving several bots, a
+browser profile that several bots use) is tallied a single time as shared and
+never against one bot. The report lists the ten bots using the most memory, and
+`GET /api/diagnostics/bots` (admin only) returns all bots. Bot ids and numbers
+are all it carries.
 
-**Idle engines close sooner when room runs short.** A conversation's engine
-stays loaded after its turn (10 minutes by default, `ZIGBOT_SESSION_IDLE_MS`;
-30 seconds for work nobody is watching), a bot's browser stays open for its
-idle time, and a process several bots share is recycled a minute after its
-last session (`ZIGBOT_ACP_SHARED_RECYCLE_MS`; this one stays fixed). Where turns
-wait for room, a conversation's engine time and a browser's idle time shrink
-as memory or the process limit fills, down to a tenth (never below their
-floor), and engines already kept are looked at again every few seconds.
-Before a new turn or browser waits for room, the engine idle longest is
-closed.
+**Idle engines close sooner when room gets tight.** A conversation's engine
+stays loaded after its turn (10 minutes by default, `ZYNAI_SESSION_IDLE_MS`;
+30 seconds for work nobody is watching), and its browser stays open for an idle
+period too. One process serving several bots is recycled one minute after its
+last session (`ZYNAI_ACP_SHARED_RECYCLE_MS`; this one stays fixed). Where turns
+they wait for room, the time an engine is kept for a conversation and a browser's
+idle time get shorter as memory or the process cap fills up, down to a tenth at
+the lowest and with a floor they never drop under. Engines already kept are
+rechecked every few seconds. Whenever a new turn or browser has to wait for room,
+the longest-idle engine is closed.
 
-**One bot's memory.** Where turns wait for room, the server watches how
-much memory each bot uses against twice its fair share (the memory over
-the turns that may run at once), at least 1,900 MB and at most 80% of it,
-for each engine the bot runs (a bot with several conversations open may use
-that much for each). By default it only writes down a bot that stays over
-(for 30 seconds, or sooner while memory is short): the bot's id, the memory
-it used and how it was measured, the limit, its engines and the room left
-go to the server log and the health report. Nothing is stopped. To have the
-server act, set `ZIGBOT_BOT_MEMORY_MAX_MB` to a number of MB (any Linux host,
-the desktop app included); `auto` is the default (watch only) and `off` turns
-the watching off. Even then it acts only while the server is short of
-memory, only on the bot using the most, and in steps: first what the bot
-left running and its idle engines; then, measured again and still over, its
-largest busy engine. The browser of a stopped engine's conversation is
-closed once that turn lets it go. A turn whose engine is stopped ends with a
-line saying the bot used more memory than this computer allows for one bot.
-Engines and browsers several bots share, and a process other conversations
-may join, are never stopped this way; on a Team Cloud only the stopped
-conversation's own browser is closed, never the same bot's browsers for
-other members. The
-server watches by reading its process list; it logs at start whether the
-host also offers a systemd scope or a delegated cgroup, which are not used
-yet.
+**One bot's memory.** In places where turns can wait for room, the server tracks
+each bot's memory use against double its fair portion (the memory divided by the
+permitted simultaneous turns), with a floor of 1,900 MB and a cap of 80% of the
+memory, per engine the bot has running (a bot with a few open conversations is
+allowed that amount apiece). Out of the box it only notes a bot that stays above
+the line (30 seconds, or less while memory is scarce). The bot id, memory
+consumed, the measuring method, the limit, its engines and the remaining room are
+written to the server log and health report. No process is stopped. To have the
+server act, set `ZYNAI_BOT_MEMORY_MAX_MB` to a number of MB (any Linux host,
+the desktop app included). With `off` the watching stops, and `auto` (watch only)
+is the default. Even when it acts, the server does so only while memory is short,
+aims at the biggest consumer alone, and goes step by step: first it stops the
+bot's leftover processes and idle engines, and then, if a fresh measurement still
+shows an excess, its biggest busy engine. Each time an engine is stopped, the
+conversation behind it also gives up its browser once that turn lets go of it. The turn
+concerned ends with a line saying the bot exceeded the per-bot memory cap of this
+computer for one bot. This kind of stopping spares engines and browsers that
+several bots share, as well as any process other conversations can join.
+On a Team Cloud, closing is limited to the stopped conversation's browser; other
+members' browsers for that same bot stay open. Observation works from the
+process list. At start-up the server also logs if the host has a delegated
+cgroup or a systemd scope available, though nothing uses them yet.
 
-**Bots' cloud computers do not count.** A bot's cloud computer runs at the
-provider that hosts it, not in this container, so its desktop and browser
-use none of the container's processes or memory. Only the built-in browser
-described above runs here.
+**Bots' cloud desktops do not count.** A bot's cloud desktop, which lives on its
+own VPS, runs there and not inside this container. Neither its desktop nor its
+browser takes any of the container's processes or memory; the only browser
+running inside is the built-in one described earlier.
 
 ## From source
 
-Requirements: Node 24+, pnpm, and at least one agent CLI installed and
-signed in on the server.
+Prerequisites: Node 24+, pnpm, and an agent CLI (one is enough) that has been
+set up and logged in on that server.
 
 ```sh
-git clone https://github.com/Ayyappan9115/zigbot && cd zigbot
+git clone https://github.com/Ayyappan9115/zyn-ai && cd zynai
 pnpm install
 
-# choose where data lives and start the server
-ZIGBOT_DATA_DIR="$HOME/.zigbot" ZIGBOT_PORT=8799 \
+# pick a data folder, then start the server
+ZYNAI_DATA_DIR="$HOME/.zynai" ZYNAI_PORT=8799 \
   node --experimental-strip-types server/index.ts
 ```
 
-For something durable, let the CLI write the service for you:
+For something durable, the CLI can write the service for you:
 
 ```sh
-npx zigbot service install --domain zigbot.example.com   # or --public-url, --tailscale, --lan
+npx zynai service install --domain zynai.example.com   # or --public-url, --tailscale, --lan
 ```
 
-It renders a systemd unit (Linux) or a launchd agent (macOS) that runs the
-same `zigbot serve …` with your options, restarts it if it stops, and,
-for `--domain`, grants the unit the capability to bind ports 80 and 443
-without root. The file is written next to your data and the two commands
-that install and start it are printed (they need `sudo` on Linux).
-`zigbot service uninstall` prints the reverse. Run from `npx`, it
-first installs a copy of the same version into `<data dir>/app/<version>`,
-because npm may prune its npx cache. The unit points at that copy. Not being
-a terminal, the service writes no pairing code into its log: run
-`npx zigbot pair` when you need one.
+It renders a systemd unit on Linux, or a launchd agent on macOS, that runs the
+same `zynai serve …` with your options, restarts it if it stops, and,
+for `--domain` the unit is given permission to open ports 80 and 443 without
+root. That file is saved beside your data, and the pair of commands that
+installs and starts it is echoed back (`sudo` is required on Linux).
+`zynai service uninstall` prints the reverse. Run from `npx`, it
+first puts a copy of that exact version into `<data dir>/app/<version>`.
+Because npm can purge its npx cache, the unit refers to that copy. A service is
+not a terminal, so it never writes a pairing code to its log, and you should run
+`npx zynai pair` when you need one.
 
-Engine CLIs read their logins from the service user's home: sign them in
-from Settings → AI → Providers (below), or as that user in a terminal, before you
-rely on routines running unattended.
+Engine CLIs take their logins from the service user's home, so sign each one in
+from **Settings → AI → Providers** (the section is described below), or as that
+same user in a terminal, before relying on unattended routines.
 
 ## Installing the engines without a terminal
 
-Engines whose installer is an npm package (Claude Code, Codex, OpenCode,
-MiniMax, pi) can be installed and updated from **Settings → AI → Providers** when
-npm is on the server's PATH. OMB runs `npm install -g` as its own user into
-`<data dir>/tools/npm`, so nothing needs sudo and nothing touches a global
-prefix; that folder goes ahead of everything else on the engines' PATH, so
-the copy OMB installed is the one bots run. The package name comes from the
-engine's own install descriptor, never from the browser. Engines installed
-by a `curl | bash` script still need the command on the server.
+Engines installed through an npm package (`Claude Code`, `Codex`, `OpenCode`,
+`MiniMax`, `pi`) can be set up and updated in **Settings → AI → Providers**, as
+long as npm is on the server's PATH. Zyn AI runs `npm install -g` under its own
+user, aimed at `<data dir>/tools/npm`, so sudo is never involved and no global
+prefix is touched. That folder is placed first on the engines' PATH, so the copy
+that Zyn AI installed is what bots execute. Which package gets installed is
+settled by the engine's built-in install descriptor, never by anything the
+browser sends. Engines
+set up with a `curl | bash` script have to be installed beforehand.
 
 ## Provider keys, billed per token
 
-**Settings → AI → Other services** takes the keys a whole workspace
-runs on, for people who would rather pay per token than have every user sign
-in. Keys are write-only: the page shows connected-or-not and a **Test** button
-that makes one read-only request to the provider from the server.
+Workspaces that would rather pay per token than make each user log in can store
+the keys everyone runs on under **Settings → AI → Other services**. Keys can only
+be written. The page displays only connected or not, plus a **Test** button that
+makes a single read-only call from the server to the provider.
 
-- **Anthropic API key**: while one is saved, every Claude bot runs on it and
-  Claude Code reports the real cost per turn to the usage ledger. Nobody has
-  to sign in, and Settings → AI → Providers shows "workspace API key" instead of a
-  person. Remove the key to go back to personal logins. The server's own
-  `ANTHROPIC_API_KEY` environment variable is deliberately ignored; use the
-  page, `config.json`, or `ZIGBOT_ANTHROPIC_API_KEY`.
-- **OpenAI-compatible API key and base URL**: OpenRouter by default, or Groq,
-  Together, a gateway, or `https://api.openai.com/v1` for OpenAI itself. This
-  powers the OpenAI-compatible engine. Codex has no key path by design and
-  always uses a personal ChatGPT login.
-- **xAI API key**: the Grok API engine and xAI image generation.
+- **Anthropic API key**: with one stored, all Claude bots run on it and Claude
+  Code gives the usage ledger the true per-turn cost. Nobody needs to log in, and
+  `Settings → AI → Providers` shows the label `workspace API key` instead of a
+  person. Removing the key returns to personal logins. The server's own
+  `ANTHROPIC_API_KEY` variable is deliberately ignored; use the
+  page, `config.json`, or `ZYNAI_ANTHROPIC_API_KEY`.
 
-A saved key goes only to its own engine and only to the workspace's endpoint:
-an engine instance in `config.json` with its own base URL or its own key (a
-router or proxy) never receives it.
+- **OpenAI-compatible API key and base URL**: the base URL defaults to
+  OpenRouter. Groq, Together, any gateway, or `https://api.openai.com/v1` to reach
+  OpenAI directly are alternatives. It drives the OpenAI-compatible engine. Codex
+  deliberately offers no key route and always signs in with a personal ChatGPT
+  login.
+- **xAI API key**: used by the Grok API engine as well as xAI image generation.
 
-**OpenCode is the exception to "the server's own environment is ignored".**
-Like `opencode` in a terminal, it reads provider keys from its environment
-(`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
-`KIMI_API_KEY`, `MOONSHOT_API_KEY`, `MINIMAX_API_KEY`) and offers those
-providers' models, billed to that key. It does so only where the server's
-environment is one person's own: never on Zig Bot Cloud, a hosted team
-workspace, an organisation-managed desktop, or a server whose sign-in list
-lets other people in (users, more than one admin, or a whole domain).
-Providers added with `opencode auth login` work everywhere.
+Each saved key is sent only to its matching engine, and only to the workspace's
+configured endpoint. An engine entry in `config.json` that has its own base URL
+or key (such as a router or proxy) is never given it.
+
+**OpenCode is the exception to the rule that the server's environment is
+otherwise not read.** Just as `opencode` in a terminal does, it takes provider
+keys from its environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `KIMI_API_KEY`, `MOONSHOT_API_KEY`,
+`MINIMAX_API_KEY`) and lists those providers' models, with charges going to that
+key. This happens only when the server's environment belongs to one person: never
+on Zyn AI Cloud, on a hosted team workspace, on an organisation-managed desktop,
+or on a server whose sign-in list admits other people (any user, a second admin,
+or a whole domain). Providers added through `opencode auth login` are usable on
+every server.
 
 ## Many client workspaces on one server
 
-`zigbot fleet` runs one workspace per client on a single Linux server,
-each as its own OS user, its own `openmausbot@<name>` service on its own
-loopback ports, its own data folder, brand, sign-in list and provider key,
-reached at `<name>.<your domain>` through the system Caddy. Bots of one
-workspace cannot read another's files or reach its API: the data lives in a
-private home, the unit runs with a private `/tmp`, no new privileges and a
-read-only system, and an nftables rule keeps each workspace's ports to its
-own user, Caddy and root.
+`zynai fleet` runs one workspace per client on a single Linux server,
+each workspace gets its own OS user and its own systemd service,
+`zynai@<name>`, on
+loopback ports of its own. Each also has a separate data folder, branding,
+sign-in list and provider key, and is served at `<name>.<your domain>` through
+the system Caddy. One workspace's bots cannot read another's files or call its
+API, because the data sits inside a private home directory. The unit also gets
+no new privileges, a read-only system and a `/tmp` of its own, while an nftables
+rule limits the ports of each workspace to its own user, plus Caddy and root.
 
-Once, as root, with the package installed permanently and a wildcard DNS
-record (`*.example.com`) pointing at the server:
-
-```sh
-zigbot fleet init --domain example.com
-```
-
-That writes the template unit, the fence and its unit, the workspace folders,
-and adds `import /etc/caddy/omb.d/*.caddy` to `/etc/caddy/Caddyfile`. Then per
-client:
+Run this a single time as root, with the package installed for good and a
+wildcard DNS record (`*.example.com`) aimed at the server:
 
 ```sh
-zigbot fleet create acme --admin owner@acme.test --member @acme.test \
-  --brand /root/acme-brand.json --anthropic-key-file /root/acme-anthropic.key \
-  --cap 50 --memory 1G
-zigbot fleet users acme add bob@acme.test --chat-only
-zigbot fleet list
-zigbot fleet suspend acme      # 503 page, service stopped; resume undoes it
-zigbot fleet upgrade           # new release, then every running workspace restarted in turn
-zigbot fleet delete acme --yes # add --keep-data to keep the home folder
+zynai fleet init --domain example.com
 ```
 
-Give `init` `--operator USER` (the Unix user your own workspace runs as; the
-user behind `sudo` by default) and it also installs the **fleet agent**: a
-root service on a Unix socket only that user may open. Your workspace then
-shows **Settings → Installations** (with the enterprise `admin` feature): create
-an installation, add or remove who may sign in, suspend, resume, delete, upgrade
-all, and see each one's spend this month. Every action goes through the
-agent's audit log at `/var/log/zigbot/fleet.jsonl`.
+That command writes the template unit, the network fence and its unit, and the
+workspace folders, and adds the line `import /etc/caddy/zynai.d/*.caddy` to
+`/etc/caddy/Caddyfile`. Then per client:
 
-`https://acme.example.com` is up when `create` returns; the first admin signs
-in with an emailed code. `ZIGBOT_LICENSE_KEY` in the environment (or
-`--license-key`) is carried into every workspace so a partner's white-label
-key covers them all. Not root? Every command prints the exact steps to run as
-root instead, and `--dry-run` always prints.
+```sh
+zynai fleet create acme --admin owner@acme.test --member @acme.test \
+  --anthropic-key-file /root/acme-anthropic.key --brand /root/acme-brand.json \
+  --memory 1G --cap 50
+zynai fleet users acme add bob@acme.test --chat-only
+zynai fleet list
+zynai fleet suspend acme      # 503 page, service stopped; resume undoes it
+zynai fleet upgrade           # new release, then every running workspace restarted in turn
+zynai fleet delete acme --yes # add --keep-data to keep the home folder
+```
+
+Giving `init` the flag `--operator USER` (the Unix account under which your own
+workspace runs; by default the user behind `sudo`) additionally sets up the
+**fleet agent**: a service that runs as root and listens on a Unix socket that
+only the named user can open. Your workspace then gets
+**`Settings → Installations`** (it needs the enterprise `admin` feature). The
+available actions are to create an installation, edit who may sign in, suspend,
+resume or delete one, upgrade everything at once, and view every installation's
+spending for the month. Every action goes through the
+agent's audit log at `/var/log/zynai/fleet.jsonl`.
+
+`https://acme.example.com` is up by the time `create` returns, and the first admin signs
+in with an emailed code. `ZYNAI_LICENSE_KEY` in the environment (or
+`--license-key` followed by `)` is carried into every workspace, so that a partner's white-label key covers all of them.
+Not root? Each command prints exactly what to run as root, while `--dry-run` only displays it.
 
 ## Signing the engines in without a terminal
 
-On a hosted server, the engine CLIs sign in from Settings → AI → Providers:
+Hosted servers sign in the engine CLIs under **Settings → AI → Providers**:
 
-- **Codex**: "Connect ChatGPT" shows a one-time code to enter on OpenAI's
-  device page. Once connected, Settings names the account and offers
-  **Sign out of ChatGPT** so a different person can connect their own.
-- **Claude Code**: "Sign in to Claude" opens Anthropic's own sign-in page in
-  your browser; after you sign in it shows a code, which you paste back into
-  Settings. The server hands that code to the unmodified `claude` CLI once and
-  never stores it; the login lands where Claude Code keeps it for the account
-  that runs your bots. This is the sign-in Anthropic permits for a hosted,
-  unmodified Claude Code with your own subscription; the bots then share that
-  subscription's usage limits. Once signed in, **Manage account and sign-in →
-  Sign out of Claude** runs `claude auth logout` for that account's
-  configuration directory, confirmed with `claude auth status`, so a different
-  person can sign in with their own subscription. Stop running Claude tasks
-  before switching accounts: signing out does not cancel them.
+- **Codex**: the button `Connect ChatGPT` shows a one-time code to type on
+  OpenAI's device page. After it connects, Settings shows the account and has
+  **Manage account or sign out**, then **Sign out**, which lets someone else link
+  their own.
+- **Claude Code**: the in-app sign-in opens Anthropic's sign-in page in your
+  browser. Once you log in, it displays a code that you paste into the field
+  `Paste the code from Claude` and confirm with `Finish sign-in`. The server hands
+  the code once to the unmodified `claude` CLI and does not keep it. The login
+  ends up where Claude Code normally stores it, tied to the account that runs
+  your bots. Anthropic allows this particular sign-in for a hosted, unmodified
+  Claude Code on your own subscription, so the bots draw on that subscription's
+  usage limits. After signing in, `Manage account or sign out` then `Sign out`
+  runs `claude auth logout` against that account's configuration directory and
+  verifies with `claude auth status`, which frees the slot for another person to
+  sign in with their own plan. Halt any running Claude tasks before changing
+  accounts, since a sign-out leaves running tasks untouched.
 
 ## Using it from your computer
 
-Pair once, then use the server from any browser on any machine that can
-reach it. On the server:
+One pairing is enough. Afterwards any browser, from any machine that can reach
+the server, can use it. On the server, run one of these:
 
 ```sh
-npx zigbot pair                         # npm install
-pnpm zigbot pair                                # from a checkout
-docker compose exec omb zigbot pair     # Docker
+npx zynai pair                         # npm install
+pnpm zynai pair                                # from a checkout
+docker compose exec zynai zynai pair     # Docker
 ```
 
-It prints a 12-character pairing code (it works once, for 10 minutes, or up
-to a day with `--ttl 24h`) and the link with the code in it, built from the
-address the server is reached at (`--public-url`, `--domain`, `--tunnel`,
-`--tailscale`, `--lan`, or `ZIGBOT_PUBLIC_URL`). Open the link, or open `/pair`
-on that address and type the code. The browser gets a session cookie (30
-days, renewed on use up to 180 days from pairing, revocable) and the app
-loads. `npx zigbot devices` lists the paired devices and
+It prints a 12-character pairing code (single use, valid for 10 minutes, or for
+up to 24 hours with `--ttl 24h`) plus the link that carries the code. The link
+is composed from the address used to reach the server (`--public-url`, `--domain`, `--tunnel`,
+`--tailscale`, `--lan`, or `ZYNAI_PUBLIC_URL`). Open the link, or open `/pair`
+on that address and type the code. After pairing, the browser holds a session
+cookie that is valid for 30 days, extended on use, with a 180-day ceiling, and
+revocable from the devices list. The cookie is saved and the app
+loads. `npx zynai devices` lists the paired devices and
 `devices revoke ID` signs one out.
 
-From the **desktop app**, choose **＋ → Connect to another computer** and paste the
-link. You can also type the address (`zigbot.example.com`,
-`192.168.1.20:8799`, a `*.ts.net` name) and the pairing code in its own
-field. The sheet looks the address up and names what it found, for example
-"✓ hetzner-1 · Zig Bot 0.1.147 · HTTPS". A bare address tries https first,
-then plain http when the address is private. Plain http works only on a
-private network (LAN addresses, Tailscale's 100.64/10 and `*.ts.net`,
-`*.local`); a public http address is refused with what to do instead.
-Generate a fresh code for each device: `npx zigbot pair --label "My
-desktop"` gives full access, and `--phone` gives chat and approvals only. A
-code already used by your phone cannot also pair your desktop.
+In the desktop app, pick `＋ → Connect to another computer` and paste the
+link. You can also type the address (`zynai.example.com`,
+`192.168.1.20:8799`, a `*.ts.net` name) and the pairing code, each in a separate
+field. The sheet probes the address and reports what it found, for example
+`✓ hetzner-1 · Zyn AI 0.1.215 · HTTPS`. A bare address is tried over https
+first, then over plain http when it is a private address. Unencrypted http is
+accepted just on a private network (LAN addresses, Tailscale's `100.64/10` range
+and `*.ts.net` names, `*.local`). A public http address is refused, with advice
+on what to do instead.
+Generate a fresh code for each device: `npx zynai pair --label "My
+desktop"` gives full access, while `--phone` restricts the code to chat and
+approvals. Each code serves one device, so a code your phone has used will not
+pair the desktop too.
 
-**Connect to hetzner-1** opens the server's own page with the code, and the
-app stays signed in across restarts. The rail at the window's left edge
-switches between this computer and each server, without moving bots or
-chats. A link copied elsewhere also works from the **Server** menu's **Add
-Server from Copied Pairing Link…** (on Windows and Linux, press Alt to show
-the menu bar).
+**Connect to hetzner-1** loads the server's own page with the code filled in,
+and the app stays signed in over restarts. The strip along the window's left side
+lets you move between this computer and each server. Bots and chats do not move.
+A link copied from elsewhere works too, through the `Server` menu entry
+`Add Server from Copied Pairing Link…` (hold Alt on Windows or Linux to make the
+menu bar appear).
 
-**Let your server use this computer** (Windows x64, macOS 13 or later, Linux).
-When the desktop is paired with a code for everything (the server's owner), one
-switch, **Let <server>'s bots use this computer**, lets the server's bots see
-and use the apps on this computer's screen, and run the MCP servers you keep
-for it, while the app is open. It is in the add form (**Connect to another computer**),
-on the server's row in **Settings → This app → Your computers**, on its card in
-**Settings → Devices**, and in the Screen panel on the server's own page (which
-asks once more in a native window, since that page comes from the server). On
-a Mac, macOS asks for Accessibility and Screen Recording the first time; on
-Windows there is nothing more. Folders and the terminal are added with
-**Choose what it can use**; the switch turns it off at once, and the menu bar's
-or tray's Zig Bot item pauses it with your Clouds. See
-`apps/docs/content/docs/computers/lend-to-your-server.mdx`. The server needs nothing turned on:
-it takes a computer from its owner's pairings only, and a phone code or another
-person's pairing is never asked. Set `features.sharedComputers` to `false` in the
-server's config to turn this off, or to `true` to let every paired session lend
-its computer. Nothing is shared until you turn that switch on, unless you make the server
-your bots' home (below). In **Settings → This app → Your computers → Computer
-access**, choose read-only folders and optionally allow edits. Unrestricted
-terminal and screen/app control are separate opt-ins, confirmed in a native
-dialog. They can access information outside the selected folders. Share only
-with a workspace you trust; its bots and AI providers may receive shared content.
-A folder read takes a file of up to 2 MiB and a write at most 256 KiB;
-transfers do not follow links or delete files. Local screen control also needs OS permissions and a supported
-desktop driver. Microphone access is not included.
+**Let your server use this computer.** This is available on Windows x64, macOS 13
+and later, and Linux desktops running Xorg. When the desktop is paired with a
+full-access code (the server's owner), it shows one switch,
+`Let {name}’s bots use this computer`. With it on, the server's bots can see and
+operate apps on this computer's screen and use the MCP servers you keep for it,
+for as long as the app is running. The switch lives in the add form
+(`Connect to another computer`), on the row for the server under
+`Settings → This app → Your computers`, on its card under `Settings → Devices`,
+and in the Screen panel of the server's own page, which prompts one more time in
+a native window since the server serves that page. On a Mac the first use brings
+macOS prompts for Accessibility and Screen Recording. On Windows nothing further
+is required. Folders and the terminal are part of the same offer, and you control
+them with
+**Pick what it can use**; the switch turns it off at once, and the menu bar's
+or the tray's Zyn AI item pauses it, as it does your Clouds. See
+`apps/docs/content/docs/computers/lend-to-your-server.mdx`.
 
-**Make the server your bots' home.** Bots work together only within one
-place: bots on this computer can't reach bots on the server. To bring them
-together, right-click the server's circle at the window's left edge and choose
-**Make <server> my home**. The app moves this computer's bots, chats, memory,
-skills, logins, apps and keys, and routines there the way it moves them to My
-Cloud: everything is copied while you keep working, then at a quiet moment this
-computer stops for good, the rest goes, both sides are checked, and the server
-switches on what was on here, so no routine ever runs twice. The account area
-says how it goes, and after a day of failing it says the move needs you, with
-Try again. Afterwards the server is what the window opens, and this computer
-works for it by itself as it does for My Cloud: no access dialog, only the
-menu bar's item with Pause.
+Nothing needs switching on at the server: it accepts a computer only from its
+owner's pairings, and a phone-scope code or someone else's pairing is never
+offered it. Turn it off by setting `features.sharedComputers` to `false` in the
+server's config, or set it to `true` to allow every paired session to lend its
+computer. Nothing is shared before you switch it on. Under
+`Settings → This app → Your computers → Computer access`, pick read-only folders
+and, if you want, permit edits. A free-form terminal and screen or app control
+each require their own opt-in, each confirmed in a native dialog. They can reach
+information outside the chosen folders, so lend a computer only to a workspace
+you trust, since its bots and AI providers may receive what is shared. File reads
+are capped at `2 MiB` and writes at `256 KiB`. Transfers never follow links and
+never delete files. Local screen control additionally needs operating-system
+permissions and a supported desktop driver. The microphone is not part of it.
 
-Until then, a bot that asks for a teammate living in your other place says where
-that teammate lives and how to bring them together, instead of only that it
-can't reach it: the app tells each place of yours the names of the bots your
-other places have, and nothing more.
+**Bots work together only within one place**: bots on this computer can't
+reach bots on the server. Settings → Import & export carries a backup from one
+to the other.
 
-This is offered only for a server that is yours alone: you paired with it as an
-admin, and its sign-in list names no members and no other admin (Settings →
-People). A server other people sign in to keeps the explicit **Share this
-computer?** flow above, and its bots stay where they are. Both sides need this
-release: an older server says to update it first.
+Suppose you ask a bot to reach a teammate that lives in another of your places
+(another server, or this desktop). Instead of just failing, the bot names the
+place where the teammate lives and says how to bring the two together. To make
+that possible, the app tells each of your places the names, and only the names,
+of the bots that live in your other places.
 
-To move by hand instead, export a backup from this computer in **Settings →
-Import & export → Export backup**, then import it on the server in **Settings → Import & export
-→ Import backup**. API keys, engine sign-ins and paired devices stay where they
-are on both sides; routines arrive paused. An older desktop app's **Copy this
-computer here** is answered with "Update Zig Bot to bring your bots here by
-itself."
+To move by hand, export a backup from the computer you are moving from, in
+`Settings → Import & export`, with the button `Export a full backup`. Then, on
+the server, open `Settings → Import & export` and use `Import backup`. Keys for
+APIs, engine logins and paired devices all remain in place on both ends. Routines
+and webhooks arrive paused.
 
-Only conversations you start yourself on that server can use what you share;
-other people's bots, routines and webhooks there cannot. Keys and sign-in
-stores (`~/.ssh`, cloud CLIs, browser profiles, keychains) and `.git`
-internals stay out of reach of any shared folder, and the desktop keeps a log
-of every request under **Computer access**.
+Only conversations that a person starts themself on that server can use what is
+shared. Bots, routines and webhooks of other people on that server cannot.
+Credentials and login stores (`~/.ssh`, cloud CLIs, browser profiles, keychains)
+and the internals of `.git` are out of reach of any shared folder. The desktop
+logs every request, and you can see the log under `Computer access`.
 
-Sharing works while this desktop is awake and running, including when viewing
-another workspace. **Stop sharing** revokes access; closing the app stops the
-connector. An action already sent to a local app may still finish. **Forget**
-also stops sharing and signs this desktop out, without deleting the server's
-bots or conversations. If sign-out cannot reach the server, the app warns you;
-revoke its session there when reachable again, or if the device is gone.
+Lending works only when this desktop is awake and the app is running, even while
+a different workspace is on screen. `Stop sharing` revokes access. Quitting the
+app halts the connector, though a command already dispatched to a local app can
+still complete. `Forget` additionally ends sharing and logs this desktop out,
+leaving the server's bots and conversations intact. Should the sign-out fail to
+reach the server, the app shows a warning: revoke the session there once it is
+reachable, or at once if the device is lost.
 
-What this changes about the trust model: the server still binds loopback
-and still trusts programs on loopback as the owner, though never a browser
-(below). A **paired session** is the second way in: a bearer token or the cookie, same-origin only, with a scope (`admin`
-by default, `--phone` for a device that may chat but not change settings or
-pair others). Five wrong codes in five minutes from one address lock that
-address out for five minutes ("Too many wrong codes. Try again at 11:19.").
-Behind a proxy that names no client, every visitor looks like this machine,
-so those wrong codes never lock anyone out: after five of them the open
-codes stop working and a new one has to be made. Over plain HTTP (`--lan`,
-or a LAN address without TLS) the cookie is not marked `Secure` and travels
-in clear: use HTTPS (`--public-url` behind your proxy, `--domain`,
-`--tailscale`) for anything beyond a trusted private network.
+The server still binds loopback only and still treats programs on loopback as the
+owner, but never a browser (a later section covers that). The second entrance is
+a paired session: a bearer token or a cookie, same-origin only, carrying a scope.
+The scope is `admin` by default, or the chat-only scope that `--phone` gives,
+which may chat and approve but cannot alter settings or pair anyone else.
 
-A loopback request counts as the owner only when it really comes from this
-machine. A client on the LAN that writes `Host: 127.0.0.1` is still a
-stranger.
+Five wrong codes inside five minutes from one address lock that
+address out for five minutes ("Too many codes were wrong. You can try again at 11:19.").
+Should your proxy fail to pass on the client's address, every visitor appears to
+come from the server's own machine. Wrong codes then never lock any single person
+out. Instead, after five wrong tries, all open codes stop working and a new code
+must be made. With cleartext HTTP (`--lan`, or a LAN address lacking TLS), the
+session cookie is not marked `Secure` and travels unencrypted, so for anything
+beyond a private network you trust, prefer HTTPS (`--public-url` behind your
+proxy, `--domain`, `--tailscale`).
 
-Native clients (CLI, scripts) send the token as `Authorization: Bearer …`
-and take a 5-minute ticket from `POST /api/auth/stream-ticket` for the
-event stream, because `EventSource` cannot set headers:
-`GET /api/events?ticket=…`.
+Loopback means owner only when the request really originates on this machine. A
+LAN client that sends the header `Host: 127.0.0.1` is still a stranger.
 
-`GET /.well-known/openmausbot/environment` is public and tells a client what
-it is talking to: a stable `environmentId`, the label, the version and
-capabilities. Saved connections check the id so a reused address that now
-points at a different server is refused loudly.
+Native clients (the CLI, scripts) send the token as `Authorization: Bearer …`.
+For the live event stream they first obtain a single-use ticket from
+`POST /api/auth/stream-ticket`, valid for 5 minutes, and then open
+`GET /api/events?ticket=…`. This is needed because `EventSource` cannot set
+headers.
 
-An SSH tunnel still works, and is the right answer when the server has no
-address of its own:
+`GET /.well-known/zynai/environment` is open to everyone and describes the server to a client: a durable
+`environmentId`, its label, its version and the capabilities. Saved connections
+compare that id, so an address that was reused and now leads to another server
+gets rejected with a clear error.
+
+A server with no public address can still be reached through an SSH tunnel,
+which is the remedy:
 
 ```sh
-ssh -L 8799:localhost:8799 you@your-server
-# then run `zigbot pair` on the server and open the "Browser on this machine" link it prints
+ssh you@your-server -L 8799:localhost:8799
+# then run `zynai pair` on the server and open the "Browser on this machine" link it prints
 ```
 
-The browser signs in once through the tunnel, like any browser on the server
-itself.
+One browser sign-in through the tunnel suffices, exactly like any browser on the
+server's own machine.
 
 ### A browser signs in
 
-A browser never gets loopback trust, on any server: a request that carries
-the `Sec-Fetch-Site` or `Sec-Fetch-Dest` header (every browser sends them to a
-loopback address, and a page cannot remove them), or a WebSocket handshake
-with an `Origin`, needs a session: a web page is not the person who owns the
-server, even when it runs on the same machine. Programs are unaffected: the
-CLI, scripts, `curl` and the companion send neither header.
+Browsers are never given loopback trust, on any server. A request carrying the
+`Sec-Fetch-Site` or `Sec-Fetch-Dest` header (every browser sends these toward a
+loopback address and a page cannot strip them), or a WebSocket handshake that has
+an `Origin`, requires a session. A web page is simply not the server owner, even
+if it sits on this very computer. Programs are not affected: the CLI, scripts,
+`curl` plus the companion send neither of those headers.
 
-So the first time you open the web UI in a browser on the server's own
-machine, it shows the sign-in page. With no way in, `zigbot pair` prints
+When you open the web UI for the first time, in a browser on the server's own
+machine, it shows the sign-in page. With no way in, `zynai pair` prints
 a link for it:
 
 ```
   Browser on this machine     http://127.0.0.1:8799/pair#code=XXXX-XXXX-XXXX
 ```
 
-Open it and choose **Connect** (or type the code on the sign-in page); the browser
-keeps its session cookie from then on. `zigbot` (the guided start) prints
-the same link when it opens the browser. The desktop app is unaffected:
-its window adds the app's own per-launch owner header to every request and
-WebSocket it sends to its server, and no other Electron session may reach the
-server at all.
+Open that link and choose `Connect` (or type the code into the sign-in page), and the browser
+keeps its session cookie from then on. `zynai` (the guided start) prints
+that link too when it launches the browser for you. The desktop app is
+unaffected: the window attaches the app's own per-launch owner header to each
+request and WebSocket sent to its server, while any other Electron session is
+kept from reaching that server at all.
 
-For development, `pnpm dev:server` sets `ZIGBOT_DEV_TRUST_LOCAL_BROWSER=1`, so a
-browser on Vite's dev page (`pnpm dev`) is the owner as before. The server
-honours it only when it runs from source with owner trust, logs a warning, and
-ignores it in a build, the desktop app, a hosted workspace and Zig Bot Cloud.
-Run `ZIGBOT_DEV_TRUST_LOCAL_BROWSER=0 pnpm dev:server` to try the sign-in.
+For development, `pnpm dev:server` sets `ZYNAI_DEV_TRUST_LOCAL_BROWSER=1`, so a
+browser on Vite's dev page (`pnpm dev`) stays the owner. The server honours that
+variable solely when run from source under owner trust, and logs a warning when
+it does. It ignores it in a built server, the desktop app, hosted workspaces and
+Zyn AI Cloud.
+Run `ZYNAI_DEV_TRUST_LOCAL_BROWSER=0 pnpm dev:server` to try the sign-in.
 
 ### Loopback trust: owner or service
 
-Every bot's shell runs on the server as the same user, so every bot is a
-loopback caller too. On a server one person uses that is fine: the bots are
-theirs. On a workspace several people share it is not: a user could ask a
-bot to `curl` the local API and change settings, keys, MCP servers or
-webhooks as the owner. The server therefore decides at start-up how far a
-loopback request **without a session** is trusted, and logs it:
+Each bot's shell runs on the server under one shared user, so each bot is also a
+loopback caller. That is harmless on a single-person server, where the bots are
+that person's. It is not harmless on a shared workspace: any user might tell a
+bot to `curl` the local API and alter settings, keys, MCP servers or webhooks
+with owner rights. So at start-up the server decides how far a session-less
+loopback request is trusted, and logs the choice:
 
 ```
 local requests: owner trust (self-hosted default)
 local requests: service trust (hosted workspace); without a session, loopback may use only health, the Slack worker's guarded routes and bot capability routes
 ```
 
-| Trust | Default for | A session-less loopback request may |
+| Trust | Default for | A request from loopback without a session may |
 |---|---|---|
-| `owner` | a self-hosted server, the desktop app | do everything, as today |
-| `service` | a hosted workspace: any of `ZIGBOT_ADMIN_URL`, `ZIGBOT_ADMIN_WORKSPACE` or `ZIGBOT_ADMIN_MEMBERSHIP` set (shared-workspace Full access only works there, so it is covered too) | read health, who-am-I, the bot list, a thread's messages and a bot's picture; open a thread; send through the guarded route; watch and stop its exact request; withdraw a queued line; **decline** a card; use the bots' own capability routes (`/api/internal/*`, which check their own per-turn token) |
+| `owner` | a self-hosted server and the desktop app | do everything |
+| `service` | a hosted workspace: any of `ZYNAI_ADMIN_URL`, `ZYNAI_ADMIN_WORKSPACE` or `ZYNAI_ADMIN_MEMBERSHIP` set (shared-workspace Full access only works there, so it is covered too) | read health, who-am-I, the bot list, a thread's messages and a bot's picture; open a thread; send through the guarded route; watch and stop its exact request; withdraw a queued line; **decline** a card; use the bots' own capability routes (`/api/internal/*`, which check their own per-turn token) |
 
-Under `service`, everything else from loopback needs a real session and
-answers 403: settings and keys (`/api/config`), instances, MCP servers,
-webhooks, sessions and pairing, people and sign-in lists, usage, budgets,
-the decision log, fleet, workspace backups, creating or loosening bots, and
-approving or answering any card. The Slack worker (the only session-less
-local caller a hosted workspace has) needs nothing more and keeps working
-unchanged. Sessions — a portal sign-in, an email sign-in or a pairing — work
-exactly as before, with their own scopes.
+Under `service`, every other request from loopback needs a real session and is
+answered with a 403. That covers settings and keys (`/api/config`), instances,
+MCP servers, webhooks, session and pairing management, people and sign-in lists,
+usage figures, budgets, the decision log, fleet and workspace backups. It also
+covers bot creation or loosening, and approving or answering any card. Only the
+Slack worker is a session-less local caller of a hosted workspace; it needs
+nothing further and carries on untouched. Real sessions (portal sign-in, email
+sign-in, or pairing) behave the same under both trust levels, each with its own
+scope.
 
-Set `ZIGBOT_LOOPBACK_TRUST=service` on a self-hosted server people share (with
-an email sign-in list, say), or `ZIGBOT_LOOPBACK_TRUST=owner` to opt a hosted
-workspace back into the old behaviour (the log then warns). Any other value
-means `service`. The desktop app ignores the setting: its local changes
-already need the app's own per-launch capability. Zig Bot Cloud ignores
-it too and is always `service` (docs/cloud-pro.md).
+Set `ZYNAI_LOOPBACK_TRUST=service` on a self-hosted server people share (with
+an email sign-in list, say), or `ZYNAI_LOOPBACK_TRUST=owner` to opt a hosted
+workspace back to owner trust, in which case the log warns. Every other value is
+read as `service`. The desktop app disregards this setting, because its local
+changes already depend on a per-launch capability of the app itself. Zyn AI
+Cloud disregards it too and is fixed at `service` (see
+[`docs/cloud-pro.md`](cloud-pro.md)).
 
 With `service` on a self-hosted server:
 
-- `zigbot serve` in a terminal still prints the first pairing code. It
-  hands the server it starts a one-off secret over the server's stdin (never
-  its environment, which every engine inherits), and that secret opens the
-  pairing route for that CLI alone. Pass `--no-pair` to skip the code; if
-  the server refuses one anyway, `serve` says why and keeps running. Not in
-  a terminal (a service), it prints no code and points at email sign-in.
-- `zigbot pair` and `zigbot devices`, run later from another
-  terminal, are refused like any other admin change and say so. Pair from
-  the server's Settings while signed in as an admin, or let people sign
-  in with their email (`zigbot access add you@example.com`, which edits
+- `zynai serve` in a terminal still prints the first pairing code. It
+  gives the server it launches a one-time secret on the server's stdin (not
+  through the environment, since every engine inherits that), and the secret
+  unlocks the pairing route for just that CLI. `--no-pair` skips the code. If the
+  server refuses a code anyway, `serve` says why and keeps running. With no
+  terminal (a service), no code is printed and email sign-in is suggested
+  instead.
+- `zynai pair` and `zynai devices`, run later from another
+  terminal, are rejected just as other admin changes are, and they tell you so.
+  Pair from the server's Settings as a signed-in admin
+  (`Settings → Devices → Add a device`), or let people sign
+  in with their email (`zynai access add you@example.com`, which edits
   the sign-in list on disk).
-- A browser on an SSH tunnel gets the sign-in page instead of the app.
-- The MCP server script works with `ZIGBOT_TOKEN` set to a paired session.
+- A browser opened over an SSH tunnel gets the sign-in page rather than the app.
+- The MCP server script works with `ZYNAI_TOKEN` set to a paired session.
 
-**What `service` does not close yet.** Any bot's shell can still do
-everything the Slack worker does, and on a shared workspace that is a real
-gap: it can post into any bot's thread through the guarded route, including
-an existing Full-access thread (`expectedApprovalMode: "full"`), and while
-shared Full access is on it can open new Full-access threads. Either way the
-work runs with Full access and no card, so a user who can talk to a bot
-can get Full access through it. It can also stop a request and decline a
-card. It cannot approve a card, change settings, keys, people or sessions,
-or loosen a bot's permissions. The planned fix is a relay token that only
-the Slack worker holds, so these routes stop answering session-less loopback
-at all; until then, turn shared Full access on only where every user may
-have Full access. Files the server's user owns (`config.json`, the engine's
-environment) are also still readable from a bot's shell; that needs a
-second user for engines, a separate change.
+**`service` leaves one gap open.** On a shared workspace, a bot's shell is still
+as capable as the Slack worker. By way of the guarded route, it can post into
+the thread of any bot, including threads that already run at Full access (the
+request field `expectedApprovalMode: "full"`). When shared Full access is
+switched on, it can also start fresh Full-access threads. Either way the work
+goes ahead at Full access with no approval card, so whoever is able to chat with
+a bot can gain Full access through it. Stopping a request or declining a card is
+possible too. Approving a card, editing settings, keys, people or sessions, and
+loosening a bot's permissions all stay out of its reach. Closing the gap is
+planned with a relay token held solely by the Slack worker; after that,
+session-less loopback calls would get no answer from those routes. Until then,
+turn on shared Full access only where every user may rightfully have Full
+access. A bot's shell can also still read files owned by the server's user
+(`config.json`, the engine's environment). Fixing that takes a second Unix user
+for engines, which is its own piece of work.
 
 ## Sign in with your email
 
-A pairing code is fine for the owner's own devices. For a workspace other
-people use every day, let them sign in with an emailed code instead: set an
-allow-list, and `/pair` on your server offers "Sign in with your email" first.
+For a workspace that others use daily, signing in with a mailed code fits better
+than a pairing code, which suits the owner's own devices. That means setting an
+allow-list, and `/pair` on your server offers "Use email to sign in" first.
 
 ```sh
-ZIGBOT_SIGNIN_EMAILS="her@yourcompany.com, @yourcompany.com"   # full access
-ZIGBOT_SIGNIN_MEMBER_EMAILS="freelancer@example.com"          # chat and approvals only
+ZYNAI_SIGNIN_EMAILS="her@yourcompany.com, @yourcompany.com"   # full access
+ZYNAI_SIGNIN_MEMBER_EMAILS="freelancer@example.com"          # chat and approvals only
 ```
 
-Signed in as an admin? Settings → Remote access → **Who can sign in with an
-email** edits the same list in the browser, no command line needed. With the
-npm package, the same thing from the command line, with the server running
-or not, no restart needed:
+Signed in as an admin? Settings → Remote access → **Who can use email
+sign-in** edits the same list in the browser, no command line needed. With the
+npm package, the same can be done from the command line, whether the server is
+running or not, with no restart needed:
 
 ```sh
-npx zigbot access add her@yourcompany.com
-npx zigbot access add freelancer@example.com --chat-only
-npx zigbot access list
+npx zynai access add her@yourcompany.com
+npx zynai access add freelancer@example.com --chat-only
+npx zynai access list
 ```
 
-An entry is an address or `@domain` (everyone at that domain). Admins get
-the same access as a pairing code from `zigbot serve`; users get the
-chat-only scope, the same as `zigbot pair --phone`. The same lists live
-in `config.json` under `signIn.admins` and `signIn.members` and can be changed
-through the settings API without a restart. An environment variable that
-names someone wins over its list, which is how a container or a service unit
-is bootstrapped; while it does, Settings refuses to change that list and says
-which variable to change instead. One that is empty, as `.env.example` and the
-Compose files leave them, leaves the list to Settings.
+An entry is an email address or a `@domain` (everyone at that domain). Admins get
+the same access as a pairing code from `zynai serve`; users get the
+chat-only scope, the same as `zynai pair --phone`. The same lists live
+in `config.json`, under `signIn.admins` and `signIn.members`, and the settings
+API can change them with no restart. A variable that names someone outranks the
+matching list, which is how a container or service unit gets its first admins.
+While that holds, Settings declines to edit the list and tells you which variable
+to change. If the variable is left blank (as `.env.example` and the Compose files
+ship it), the list belongs to Settings.
 
-The code itself is meant to come from the Zig Bot account service. That
+The code itself is meant to come from the Zyn AI account service. That
 service is not running, so an emailed code needs your own mail server (set up
 below); pairing codes work without one. With the account service, your server
 needs no email credentials: it asks
-it to send the code, checks the answer, and then issues its own session
-cookie: the browser only ever talks to your server, and who is welcome is
-decided only by your allow-list. Wrong codes count against a lockout of
-their own: ten in a minute from one address pause sign-in there for a minute. Sessions from a sign-in show the email in
-`zigbot devices` and can be revoked the same way.
+the account service to send the code, the server checks the answer, and issues a
+session cookie of its own. The browser speaks only to your server, and only the
+allow-list decides who is welcome. Wrong codes count toward a separate lockout:
+ten within one minute from a single address suspend sign-in from that address for
+a minute. Sessions made through a sign-in show the email in
+`zynai devices` and can be revoked the same way.
 
-To send the codes through your own mail server instead, so nobody signs in
-through the account service and no Zig Bot account is made, give the server
-an SMTP address:
+To route the codes through your own mail server, which avoids the account service
+so that no Zyn AI account is created, hand the server an SMTP address:
 
 ```sh
-ZIGBOT_SIGNIN_SMTP_URL="smtps://signin%40yourcompany.com:PASSWORD@smtp.yourcompany.com:465"
-ZIGBOT_SIGNIN_SMTP_FROM="Zig Bot <signin@yourcompany.com>"   # else the user name, if it is an address
+ZYNAI_SIGNIN_SMTP_URL="smtps://signin%40yourcompany.com:PASSWORD@smtp.yourcompany.com:465"
+ZYNAI_SIGNIN_SMTP_FROM="Zyn AI <signin@yourcompany.com>"   # else the user name, if it is an address
 ```
 
-`smtps://` uses TLS from the start (port 465); `smtp://` upgrades with
-STARTTLS (port 587) and refuses a server that cannot, unless the mail server
-is on this machine (`smtp://localhost:25`). Write the user name and password
-URL-encoded (`@` is `%40`). Your server then makes each code itself: 8 digits,
-single use, ten minutes and five tries, kept only as a hash in memory (a
-restart ends the open ones), and at most one every 30 seconds per address.
-The allow-list, the lockout and the sessions work as above. Keep the URL in
-the service's environment file, never on a command line.
+`smtps://` means TLS from the first byte (port 465). `smtp://` negotiates
+STARTTLS (port 587) and rejects a server that is unable to, except when the mail
+server sits on this machine (`smtp://localhost:25`). The user name and password
+must be URL-encoded (`@` is `%40`). The server itself generates every code: 8
+digits, usable once, valid ten minutes with five attempts, held only as an
+in-memory hash (a restart voids pending ones), and at most one new code every 30
+seconds per address. The allow-list, lockout and sessions work as described
+above. Store the URL in the service's environment file, not on a command line.
 
 ### Inviting people
 
-**Settings → People** lists who may sign in, their role, when they were last
-seen, and what each person spent this month. **Invite** adds an address (or
-`@company.com` for everyone there) and shows a link like
-`https://your.host/pair?email=name%40company.com`: it opens the sign-in page
-with the address filled in, and the one-time code still goes to that address.
-Roles change with one click; removing someone stops new sign-ins.
+`Settings → People` shows everyone allowed to sign in, with role, last-seen time
+and each person's spend for the current month. The button `Invite` adds an
+address (or `@company.com` to cover everybody there) and displays a link of the
+form `https://your.host/pair?email=name%40company.com`, which leads to the
+sign-in page with the address pre-filled. The single-use code is still mailed to
+that address. A role changes in one click, and deleting a person blocks further
+sign-ins.
 
-On a hosted workspace whose members your organization's Admin manages
-(`ZIGBOT_ADMIN_MEMBERSHIP=portal`), this list decides nothing, so Settings →
-People shows, read-only, who has signed in and what they spent, with a
-**Manage people in Admin** link to that workspace in Admin → People. Remote
-access there lists signed-in devices and offers no pairing codes, since a
-hosted workspace refuses them.
+On a hosted server whose members your organization's Admin manages
+(`ZYNAI_ADMIN_MEMBERSHIP=portal`), this list decides nothing, so Settings →
+People shows, read-only, who has signed in and what they spent, with an
+**Open Admin to manage people** link to that workspace in Admin → People. Remote
+access page lists the signed-in devices there, with no way to create pairing
+codes (a hosted workspace turns them down).
 
 ### Company sign-in
 
@@ -1430,219 +1476,225 @@ Plain http is accepted only for a provider on this same machine.
 
 ### Who may answer a card
 
-Approval cards are the provider's own (see the approval modes); Zig Bot
-adds none. On a workspace several people share — portal membership, or an
-email sign-in list that names users — it narrows only whose answer counts,
-and only when the card can be traced to a person:
+The approval cards come from the AI provider itself (see the approval modes). Zig
+Bot invents none. Where several people share a workspace (portal membership, or
+an email sign-in list naming users), Zyn AI restricts only whose answer is
+accepted, and only if the card is traceable to a person:
 
-- a card for a request a user sent, or in a thread a user opened, is
-  theirs to answer (admins and the owner may answer any card);
-- a thread a bot opened while working on someone's request (a job it handed
-  a teammate with `coordinate_bots`) is traced back to that person, so the cards of work done
-  for them are theirs too;
-- a card that names nobody — sent by the owner on this machine, by a
-  routine or webhook, from Slack (until Slack passes the asker through), or
-  in a thread from before this existed — may be answered by any user, as
-  before;
-- a session-less local caller under `service` trust may only decline.
+- Cards belonging to a request a user sent, or sitting in a thread a user opened,
+  are answered by that user. Admins and the owner can answer any card.
+- A thread a bot started while serving somebody's request (work handed to a
+  teammate with `coordinate_bots`) traces back to that somebody, so the cards
+  from that work are theirs as well.
+- A card tied to nobody (created by the owner at this machine, by a routine or
+  webhook, through Slack, or in a thread older than this tracking) may be
+  answered by any user.
+- Under `service` trust, a local caller with no session may only decline.
 
-On a workspace with one person, anyone who can chat may answer, as before.
-Each answered card records who answered it (`card.answeredBy`), and so does
-its row in the decision log. Who a thread was opened for is kept in a
-server-private file (`<data dir>/thread-starters.json`), never sent to clients.
+In a one-person workspace, whoever can chat may answer. Every answered card
+stores the answerer (`card.answeredBy`), and so does its decision-log row. For
+each thread, the person it was opened for sits in a file private to the server
+(`<data dir>/thread-starters.json`). Clients never receive it.
 
 ### Who can see a bot
 
-On a workspace several people share, an admin can limit who sees a bot:
-**Bot settings → Who can see it** (in the browser, for admins), or when
-creating it — **New bot** offers the same choice, and `POST /api/bots` and
-`POST /api/teams/import?visibility=…` take it — so a bot for a sensitive job
-is never shown to everyone first. Over the API it is `visibility`:
+Where several people share a workspace, an admin can restrict a bot's audience:
+**Bot settings → Who sees it** (in the browser, for admins), or when
+creating it. `New bot` has the same choice, and both `POST /api/bots` and
+`POST /api/teams/import?visibility=…` accept it, so a bot meant for a sensitive
+job never appears to everybody first. Over the API the field is `visibility`:
 
-- `"everyone"` — every signed-in person, the default and today's behaviour;
-- `"admins"` — admin sessions only;
-- `{ "people": ["ada@company.com", "@hr.company.com"] }` — the listed
-  addresses and `@domain` entries, plus admins.
+- `"everyone"`: all signed-in people. This is the default.
+- `"admins"`: admin sessions only.
+- `{ "people": ["ada@company.com", "@hr.company.com"] }`: the addresses and
+  `@domain` entries named, plus admins.
 
-It is access control, not an approval step, and it applies at once. For a
-user who may not see a bot, the server answers the bot, its threads and
-their messages, images, exports, reactions, cards, sends, routines, runs and
-attachments exactly as it answers an id that does not exist (404), and leaves
-the bot out of the bot list, search results, routines, webhooks, the team map
-and the live event stream. Every bot a user is sent, by any route, comes
-without its audience list or the ids of teammates they cannot see. When an
-admin changes a bot's audience, every user's open app reconnects and
-reloads exactly what that person may now see (a user who was away and
-resumes from an older point gets the same fresh load); admins' apps are left
-alone.
+Think of it as access control rather than an approval step: it takes effect
+immediately. When a user
+lacks permission, neither the bot nor its threads can be reached. All of their
+content, from attachments, runs, routines and sends to approval cards,
+reactions, exports, pictures and messages, gets the same 404 an unknown id
+would. The bot is hidden as well from the live event stream, the team map,
+webhooks, routines, search and the bot list. However a bot reaches a user, its
+audience list is stripped, as are the ids of any teammates that user may not
+see. When an admin
+changes who may see a bot, every open app re-syncs at once and shows only what
+its person may see now. Someone who was offline catches up the same way when
+they resume from where they stopped. The apps of admins are not touched.
 
-- **Rooms.** A room is one shared transcript, so its bots must be visible
-  to the same people: creating a room, adding a bot to one, or scheduling a
-  call between bots that other people see differently is refused with a
-  plain sentence (for admins too). If an admin later restricts a bot that
-  is already in a room, the change is allowed and the room narrows to the
-  people who can see all its bots. A room also keeps the narrowest audience
-  it has ever had (its floor): taking the restricted bot out, deleting it,
-  or widening it again never shows the transcript to more people. A user
-  sees a room only if they can see every bot in it and the floor admits
-  them. Such a room stays out of the recall, recent-work brief and daily
-  memory log of any bot more people can see, and that bot cannot write
-  notes from it into its memory — so a bot everyone sees cannot repeat, in
-  a chat with anyone, what a restricted bot said there. To widen a room, an
-  admin says so explicitly: **Bot settings → Who can see it** lists the
-  rooms visible to fewer people than the bot, each with **Show … to everyone
-  its bots allow** (`PATCH /api/groups/:id` with `{"resetAudience": true}`),
-  which resets the floor to what the room's current bots allow and is
-  recorded in the admin activity log.
-- **Departments.** A department (sidebar section) is listed to a user only when it
-  holds a bot or room they can see.
-- **Bots working together.** A bot reaches any teammate, in any department
-  (`coordinate_bots`, its roster and `list_bots`, @mentions, a Chief's team),
-  but only when exactly the same people can see both: otherwise one bot's
-  thread could carry the other's answers to people who cannot see it. Bots nobody restricted all
-  share "everyone", so nothing changes until an admin restricts one. A bot a
-  Chief creates (directly, or in a reviewed team setup) gets exactly the
-  Chief's audience, and a copy of the Chief's connected apps.
-- **Who sees everything.** Admin sessions, the owner on this machine, and a
-  session-less local service (the Slack worker under `service` trust) see
-  every bot. A pairing-code device with no email sees only bots everyone
-  can see. Users never receive a bot's audience list.
-- **Files.** An attachment is refused only when everything that uses it —
-  a message in a thread, a bot's picture — is hidden from that user. A
-  file nothing uses yet (someone's own upload) is served; its name is random.
-- **Not covered.** Words already quoted into a conversation a user can
-  see (an earlier hand-off, a message copied by hand, or something a bot
-  wrote into its own memory files with its file tools while it shared a room
-  with a restricted bot) stay there. A bot's
-  shell can still read files on the server, as it always could. Slack is
-  decided in your organization's Admin: whoever may message a bot's Slack
-  app reaches that bot there.
+- **Rooms.** Every room has a single transcript shared by everyone in it, which
+  means all its bots need the same audience. Admins too are told no, in plain
+  words, when they try to create a room, add a bot, or schedule a call between
+  bots with different audiences. A bot already in a room can be restricted; the
+  room then narrows to those people who can see every one of its bots. Each room
+  also keeps its narrowest-ever audience as its floor. Taking out the restricted
+  bot, deleting it or widening it therefore never exposes the transcript to
+  anyone new. Opening a room takes two things: sight of all its bots and a place
+  within the floor. Such a room is kept out of recall, the recent-work brief and
+  the daily memory log of every bot with a wider audience, and those bots cannot
+  save notes from it into memory. The upshot is that nothing a restricted bot
+  said in the room can resurface through a bot that everybody can see. To widen a room, an
+  admin says so explicitly: **Bot settings → Who sees it** lists the
+  rooms that fewer people can see than can see the bot. Each offers a button that
+  opens the room to everyone its bots permit (the app label is
+  `Open {room} to everyone its bots permit`; the underlying call is
+  `PATCH /api/groups/:id` with `{"resetAudience": true}`). That resets the floor
+  to whatever the room's present bots permit, and the admin activity log records
+  it.
+- **Departments.** A user sees a department only if they can see a bot or room
+  inside it.
+- **Bots working together.** A teammate in any department can be reached
+  (`coordinate_bots`, the roster plus `list_bots`, @mentions, a Chief's team), but
+  only when precisely the same people see both bots. Otherwise one bot's thread
+  might carry the other's answers to people who must not see them. A bot that
+  nobody restricted has "everyone" as its audience, so behaviour stays as it is
+  until an admin restricts one. A bot created by a Chief (directly or via a
+  reviewed team setup) inherits the Chief's exact audience and a copy of its
+  connected apps.
+- **Who sees everything.** The people and services that see every bot are admin
+  sessions, the owner at this machine, and the session-less local service (that
+  is, the Slack worker running under `service` trust). A device paired by code,
+  with no email, sees only the bots visible to everyone. A bot's audience list is
+  never sent to users.
+- **Files.** A file is refused only if every item that uses it (a thread message,
+  a bot's picture) is hidden from the person asking. One not used anywhere yet (a
+  person's own fresh upload) is served, and its name is random.
+- **Not covered.** Text already pasted into a conversation that the user can see
+  stays (an earlier hand-off, a hand-copied message, or notes a bot saved to its
+  own memory files while it sat in a room with a restricted bot). A bot's shell
+  can still read server files, as always. Slack is governed in your
+  organization's Admin: anyone permitted to message a bot's Slack app gets that
+  bot through Slack.
 
-The desktop app has no chat-only user sessions and does not show this setting;
-nothing there changes.
+The desktop app lacks chat-only user sessions and omits this setting, so nothing
+changes there.
 
-On the Workspaces screen, creating a client workspace shows the same kind of
-link for that workspace's admin, so a client gets one address, one workspace
-and one link.
+On the Workspaces screen, creating a workspace for a client presents a similar
+link for the admin of that workspace, so each client gets a single address,
+workspace and link.
 
 ## Announcements from the project
 
-When someone opens the app, the server downloads the project's public announcements file from GitHub
-(`raw.githubusercontent.com`, at most once an hour, a plain GET with nothing of yours in it) and its pages may show one of
-its cards in the corner: product news, a tip, or a sponsor's offer, each once per person
-([docs/announcements.md](announcements.md)). Set `ZIGBOT_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
-download it and never show those cards.
+When the app opens, the server pulls the project's public announcements file from
+the public releases repository on GitHub (host `raw.githubusercontent.com`,
+repository `Ayyappan9115/zyn-ai-releases`). It is refreshed at most hourly by an
+anonymous plain GET that carries nothing of yours. The pages may then show a card
+in a corner (product news, a tip, or an offer from a sponsor), once per person
+([docs/announcements.md](announcements.md)). Set `ZYNAI_DISABLE_ANNOUNCEMENTS=1` in the server's environment to never
+download it and never display such cards.
 
 ## Attachment storage
 
-Files people attach, and pictures a bot shows inline, live in the
-`attachments` folder of the data directory. Nothing there is deleted, since
-old messages still point at it, so the server stops taking new files once the
-folder holds 512 MB. A team fills that sooner: set
-`ZIGBOT_ATTACHMENTS_MAX_BYTES` in the server's environment and restart, for
-example `ZIGBOT_ATTACHMENTS_MAX_BYTES=4294967296` for 4 GB.
+Attachments from people, plus pictures a bot displays inline, are stored in the
+`attachments` folder inside the data directory. Nothing in it is ever deleted,
+because earlier messages keep referring to it, so the server stops accepting new
+files when the folder reaches 512 MB. A team hits that faster, so set
+`ZYNAI_ATTACHMENTS_MAX_BYTES` in the server's environment and restart, for
+example `ZYNAI_ATTACHMENTS_MAX_BYTES=4294967296` for 4 GB.
 
-One file can be up to 100 MB, whether a person sends it or a bot attaches it;
-that setting does not change it. It matches Cloudflare's upload ceiling, so a
-tunnel carries it too. A video or audio file over 25 MB does not play inside
-the chat, but it still downloads, and so does a file a bot links to, up to
-500 MB.
+Any single file may reach 100 MB, whether a person uploads it or a bot attaches
+it, and the setting above does not alter that limit. The figure equals
+Cloudflare's upload ceiling, so tunnels carry it as well. Video or audio above
+25 MB will not play inline in the chat, but it still downloads. A linked file
+from a bot downloads at sizes of 500 MB too.
 
 ## Putting a proxy in front
 
-Any reverse proxy works, given three things:
+A reverse proxy of any kind will do, as long as you take care of these:
 
-1. **Forward the real `Host`** and set `X-Forwarded-Proto`. Any request that
-   carries forwarded headers is treated as remote and needs a session, so a
-   proxy that rewrites `Host` to `127.0.0.1`, or forwards a stranger's
-   `Host: localhost`, gains nothing. The proxy's scheme decides whether the
-   session cookie is `Secure` and is part of the same-origin check.
-2. **Set `X-Forwarded-For` yourself** (Caddy and nginx do by default) and
-   drop any the client sent: the pairing lockout counts failures per first
+1. **Forward the real `Host`**, and set `X-Forwarded-Proto` too. Requests
+carrying forwarding headers count as remote and need a session. A proxy
+therefore gains nothing by rewriting `Host` to `127.0.0.1`, or by relaying a
+stranger's `Host: localhost`. Whether the session cookie is `Secure` follows the scheme
+   the proxy reports, which also feeds the same-origin check.
+2. **Set `X-Forwarded-For` on your own** (Caddy and nginx already do) and discard
+   any copy the client sent, since the pairing lockout tallies failures per first
    forwarded address.
-3. **Do not buffer** the event stream (`flush_interval -1` in Caddy,
-   `proxy_buffering off` in nginx); the UI streams events over SSE.
+3. **Never buffer** the event stream: in Caddy use `flush_interval -1`, in nginx
+   `proxy_buffering off`, since the UI receives events over SSE.
 
-Then start with `serve --public-url https://your.domain` (or set
-`ZIGBOT_PUBLIC_URL=https://your.domain`) so pairing links, and
-`ZIGBOT_WEBHOOK_PUBLIC_URL=https://your.domain` so hook URLs, are printed with
-the public address. `serve` checks the address answers as this server and
-says so on its Reach line. [`deploy/Caddyfile`](../deploy/Caddyfile)
-is the reference implementation.
+Then start the server with `serve --public-url https://your.domain` (or set
+`ZYNAI_PUBLIC_URL=https://your.domain`) so pairing links, and
+`ZYNAI_WEBHOOK_PUBLIC_URL=https://your.domain` so hook URLs, are printed with
+the public address. `serve` checks that the address replies as this very server,
+and reports that on its Reach line. The file [`deploy/Caddyfile`](../deploy/Caddyfile)
+serves as the model setup.
 
 ## Opening a desktop from another device
 
-In a paired admin browser, as in the desktop app, **Take control** turns the
-Computer panel's picture into the live desktop for Local VMs and your own VPS,
-through the same address as Zig Bot; **Full screen** fills the window with
-the same session. Shared, per-bot and pool Local VMs connect through their
-managed container's loopback port. VPS desktops connect
-through an SSH tunnel opened by the server. Neither needs an additional public
-port or viewer origin setting. Keep Local VM VNC ports bound to loopback and
-VPS VNC ports private.
+Inside a paired admin browser, just like in the desktop app, `Take control`
+switches the Computer panel's image into a live desktop. It works for private
+desktops (config section `localVm`) and for your own VPS (a cloud desktop),
+through the same address as Zyn AI. `Full screen` enlarges the viewer, using the
+same session. Shared, per-bot or pooled private desktops attach through the
+loopback port of their managed container. Desktops on a VPS attach through an SSH
+tunnel that the server opens. Neither needs an extra public port or a
+viewer-origin setting. Keep private-desktop VNC ports loopback-only and the ones
+on a VPS private.
 
-Your app reverse proxy must support WebSocket upgrades, preserve `Host`, and
-set `X-Forwarded-Proto` to the browser-facing scheme. This also applies when
-using Tailscale Serve. Viewer requests require an admin session. Logging out
-or revoking that session closes open viewers. Client-only pairing does not
-grant desktop control.
+The app's reverse proxy needs WebSocket upgrade support, must keep `Host` intact,
+and must set `X-Forwarded-Proto` to what the browser sees. The same holds with
+Tailscale Serve. Viewer calls demand an admin session, and signing out or
+revoking it shuts any open viewer. Chat-only pairing grants no desktop control.
 
-Managed VPS desktops stop after 480 idle minutes by default. Set
-`vpsIdle.timeoutMinutes` in `config.json` to a whole number from 5 to 1440.
-Private desktops have their own `localVm.idleTimeoutMinutes` setting. With
-`localVm.mode: "per-bot"`, a bot's own `localVm.keepDesktopRunning: true`
-keeps its desktop up through idle; it still counts toward `localVm.maxInstances`
-and the setting is cleared when the bot is deleted.
+When idle, managed VPS desktops switch off after 480 minutes unless changed. The
+knob is `vpsIdle.timeoutMinutes` in `config.json`, an integer between 5 and 1440.
+Private desktops use a separate setting, `localVm.idleTimeoutMinutes`. Under
+`localVm.mode: "per-bot"`, giving a bot `localVm.keepDesktopRunning: true` keeps
+its desktop alive through idling. It still counts toward `localVm.maxInstances`,
+and deleting the bot clears the flag.
 
-An open Local VM viewer keeps that VM's idle timer active. Remote VPS viewers
-share a tunnel; it closes 30 seconds after the last viewer leaves, allowing
-reconnects during that interval. **Hand control back**, closing the panel or
-leaving the page gives the computer back to the bot.
+While a private-desktop viewer is open, that desktop's idle timer stays active.
+Remote VPS viewers share one tunnel, which shuts 30 seconds after the final
+viewer leaves, allowing
+reconnects during that interval. **Give control back**, closing the panel or
+navigating away from the page returns the computer to the bot.
 
-Use **Keyboard** to send text from a phone and **Clipboard** to exchange text
-with the desktop; clipboard edits sync automatically. The desktop fits the
-window, with fullscreen available when the browser supports it. Hosted Cloud
-keeps its provider-issued viewer in its own window or tab.
+`Keyboard` sends text from a phone, and `Clipboard` exchanges text with the
+desktop, with edits to the clipboard synced on their own. The desktop scales to
+the window, and fullscreen is offered if the browser supports it. A hosted Cloud
+keeps the viewer its provider issues in a window or tab of its own.
 
-These controls are in the web app. The native phone apps have their own
-computer viewers; use a paired browser for interactive Local VM or VPS access.
-For the proxy boundary and offline regression checks, see the
-[viewer verification recipe](verification/desktop-viewer.md).
+Those controls belong to the web app. The native phone apps bring computer
+viewers of their own, so use a paired browser for interactive private-desktop or
+VPS access. The [viewer verification recipe](verification/desktop-viewer.md)
+covers the proxy-boundary notes and the offline regression checks.
 
 ## Using it from your phone
 
-Signed in on a hosted server as an admin (with a pairing code or your
-email)? Settings → Devices → **Add a device**
-creates a one-time code with a QR right in the browser, and lists every
-paired device with a sign-out button. Nobody needs the command line.
+**An admin on a hosted server, signed in by pairing code or by email?**
+`Settings → Devices → Add a device` produces a single-use code and QR right in
+the browser, and lists all paired devices with a sign-out button. No command
+line involved.
 
-The iOS app pairs with a server the same way a laptop does: scan the QR
-code that `zigbot serve` (or `zigbot pair`) prints, paste the
-whole `https://host/pair#code=…` link into the address field on the pairing
-screen, or type the address and then the code. The phone gets a session of
-its own, listed and revocable with `zigbot devices`. What it may do is
-the code's scope: a code from `zigbot pair` carries `admin` and the app
-shows everything; a code from `zigbot pair --phone` (also what the
-guided phone setup mints) can chat, approve and read, and the app hides
-creating bots and sections, changing models, generating avatars, connecting
-apps and cloud desktops — those stay with the owner. A server reinstalled at
-the same address has a new identity; the app then asks to pair again rather
-than present the old session to it.
+Pairing the iOS app mirrors pairing a laptop: scan the QR
+code that `zynai serve` (or `zynai pair`) prints, paste the
+whole link `https://host/pair#code=…` into the pairing screen's address field, or
+enter the address first and the code after. Either way the phone gets a session of
+its own, listed and revocable with `zynai devices`. What it may do is
+the code's scope: a code from `zynai pair` carries `admin` and the app
+shows everything; a code from `zynai pair --phone` (also what the
+guided phone setup issues) permits chat, approvals and reading. The app hides bot
+and section creation, model changes, avatar generation, app connections and cloud
+desktops, which remain the owner's. Reinstalling a server at the same address
+gives it a new identity, so the app asks to pair again instead of presenting the
+old session to it.
 
-Both native apps pair this way. `zigbot pair --phone android` prints the
-app-scheme QR that Android's scanner needs, and the iOS app accepts either
-that QR or the web link, for example `docker compose exec omb zigbot
-pair --phone android --public-url https://your-domain`. `pair` never asks
-questions, so it works the same from a script. Nothing extra to install, and
-the phone becomes a session like any other.
+Both native apps pair this way. `zynai pair --phone android` prints the
+QR using the app scheme, which Android's scanner requires; iOS accepts either
+that QR or the web link, for example `docker compose exec zynai zynai
+pair --phone android --public-url https://your-domain`. `pair` is never
+interactive, so scripts can run it just the same. There is nothing more to
+install, and the phone ends up as an ordinary session.
 
-Older way, still supported, and only useful on a LAN or a tailnet: run the
-companion sidecar next to the harness and pair by its own QR. It advertises
-on your private networks (Tailscale-aware) and issues its own per-device
-credentials, which are **not** `zigbot devices` and are revoked from
-its own page at the `127.0.0.1:8811/#token=…` link it prints. It also serves phones over cleartext HTTP
-on port 8810, so do not expose it from a public server. It ships only in a
-git checkout: neither the npm package nor the Docker image contains it.
+An older way is still supported, and worthwhile only on a LAN or tailnet: start
+the companion sidecar beside the server, then pair using its own QR. It announces
+itself on your private networks (Tailscale-aware) and mints its own per-device
+credentials, which are **not** `zynai devices` and are revoked from
+a page of its own, at the link it prints (`127.0.0.1:8811/#token=…`). The
+companion also talks to phones over plain HTTP on port 8810, so do not run it on
+a public server. Only a git checkout contains it: the Docker image and the npm
+package both omit it.
 
 ```sh
 node --experimental-strip-types companion/src/index.ts
@@ -1650,366 +1702,375 @@ node --experimental-strip-types companion/src/index.ts
 
 ## Usage and costs
 
-Every settled turn is appended to `<data dir>/usage/YYYY-MM.jsonl`: which
-bot, which model and engine, tokens in and out, the cost the engine reported
-(real on a metered key, an equivalent on a subscription, absent when the
-engine reports none), and who asked: the email a person signed in with, the
-device label otherwise, a routine, another bot, or this computer. No message
-text is stored. **Settings → Usage → History** shows a period grouped by bot,
-model, person, day or engine, and **Export CSV** downloads one line per turn.
-Owners can read the same over the API:
+At the end of every turn, one line is appended to `<data
+dir>/usage/YYYY-MM.jsonl`, holding bot, model
+and engine, input and output tokens, the cost the engine reported (genuine with a
+metered key, a comparable figure under a subscription, missing if the engine
+reports none), and who asked, which is the email someone signed in with,
+otherwise the device label, a routine, another bot or this computer. Message
+text is never stored. The History view in `Settings → Spending` spans a chosen
+time range and splits by engine, day, person, model or bot, while `Export CSV`
+gives one line per turn. Owners can fetch the same data from the API:
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" \
-  "https://zigbot.example.com/api/usage?from=2026-09-01&to=2026-09-30&groupBy=user"
-curl -H "Authorization: Bearer $TOKEN" -o usage.csv \
-  "https://zigbot.example.com/api/usage.csv?from=2026-09-01&to=2026-09-30"
+curl --header "Authorization: Bearer $TOKEN" \
+  "https://zynai.example.com/api/usage?from=2026-09-01&to=2026-09-30&groupBy=user"
+curl -o usage.csv -H "Authorization: Bearer $TOKEN" \
+  "https://zynai.example.com/api/usage.csv?from=2026-09-01&to=2026-09-30"
 ```
 
-Dates are inclusive, UTC, at most a year apart; without them you get the
-current month to date.
+The dates are inclusive, in UTC, and no more than a year apart. If omitted, the
+range is the current month so far.
 
 ### Usage caps
 
-By default nothing limits what the bots use. The owner can cap a day's and a
-month's usage, for the whole server and for each bot, in estimated dollars
-and in tokens, under **Settings → Usage → Usage caps**, in `config.json`, or
-for the server's own caps in the environment
-(`ZIGBOT_USAGE_CAP_DAILY_USD`, `ZIGBOT_USAGE_CAP_MONTHLY_USD`,
-`ZIGBOT_USAGE_CAP_DAILY_TOKENS`, `ZIGBOT_USAGE_CAP_MONTHLY_TOKENS`,
-`ZIGBOT_USAGE_CAP_STOPS`). A reached cap stops new unattended work (routines,
-webhooks, app events, Bot API calls, hand-offs nobody is waiting on) until
-the day or month rolls over, and cuts nothing off mid-turn.
-[Usage caps](usage-caps.md) has every setting and what a person sees.
+Out of the box, no limit applies to bot usage. The owner may set daily and
+monthly caps, server-wide and per bot, in estimated dollars and in tokens,
+through `Settings → Spending → Usage caps`, in `config.json`, or, for the
+server's own caps only, from the environment
+(`ZYNAI_USAGE_CAP_DAILY_USD`, `ZYNAI_USAGE_CAP_MONTHLY_USD`,
+`ZYNAI_USAGE_CAP_DAILY_TOKENS`, `ZYNAI_USAGE_CAP_MONTHLY_TOKENS`,
+`ZYNAI_USAGE_CAP_STOPS`). A reached cap stops new unattended work (routines,
+webhooks, app events, Bot API calls, and hand-offs with nobody waiting) until the
+day or month turns over. Nothing is cut off mid-turn. Each setting, along with
+what people experience, is covered on the [Usage caps](usage-caps.md) page.
 
 ### When an engine runs out
 
-When a turn ends on a usage limit (a subscription's 5-hour or weekly limit,
-one model's own weekly window, a model's extra usage credits), the bot carries
-on by itself with a backup the person chose until that limit resets, and the
-person hears it once for that stretch of the limit, as a notification: "Codex
-reached its limit until 14:00, so Kai is using Claude meanwhile." With no
-chosen backup that can carry on, the bot waits for the reset and the
-notification says so ("…no backup you chose can take over"); no other AI is
-picked for it. Nobody is asked.
+A turn that ends on a usage limit (the 5-hour or weekly limit of a subscription,
+the weekly window of a single model, or the extra usage credits of a model) has
+two outcomes. In the first, the person chose a backup that can take over: the bot
+carries on by itself on it until the limit resets, and the person gets a
+notification once per limit stretch, shaped
+`{engine} reached its limit until {time}, so {bot} is using {backup} meanwhile.`
+(for example Codex, 14:00, Kai, Claude). In the second, there is no such backup:
+no other AI is picked and the turn stops. If the setting
+`Continue by itself when the limit resets` (`Settings → AI`, backup-model
+section) is on, the notice says the bot will continue by itself at the reset
+time. If it is off, the notice says the bot stopped and tells the person to open
+the chat and choose the resume-at-that-time action, or to ask the bot to continue
+once the limit resets. Nobody is asked to choose an AI. The details:
 
-- **Which AI.** The backups chosen for the bot or in Automatic recovery, in
-  that order; for one model's own limit or its credits, the same AI's default
-  model after them.
-  Only an AI that can run a turn now (installed, signed in,
-  allowed by your organisation, not limited itself) with the tools and the
-  working folder the current one has, and one the conversation's approval level
-  can move to without asking (Auto-accept edits stays on an AI that has it).
-  Never another sign-in to the same subscription, which would rotate accounts
-  around the provider's limit; a pay-per-use API key on the same AI is fine,
-  either as the backup or as the AI that hit its limit (a key's spend limit
-  can then fall back to a subscription sign-in).
-- **What moves.** The person's message that met the limit is sent again on that
-  AI, in that conversation alone; the bot's own model and its other
-  conversations stay where they are. While the limit lasts, every new turn and
-  conversation of every bot that uses the limited AI (a person's, a routine's,
-  a webhook's) goes straight to that AI without asking the limited one first,
-  and a routine run the limit stopped starts again on it.
-- **How long.** The limited AI is held until the reset it named, or for an hour
-  when it named none or named one already past; the next turn after that hour
-  checks it again. One model's own limit holds that model alone, and for at
-  most six hours before it is tried again. The holds are saved
-  (`limit-holds.json`, `limit-takeover-holds.json`), so a restart, an update or
-  a sleep the Cloud was stopped for keeps them. A conversation that moved goes
-  back once its AI's limit has reset, with one line saying so.
+- **Which AI.** Backups chosen for the bot come first, then those in Automatic
+  recovery. For a single model's own limit or credits, the same AI's default model
+  follows them. To be eligible, an AI must be able to run a turn at this very
+  moment (installed, signed in, permitted by your organisation, and not itself
+  limited), must have the tools and working folder the current AI has, and must be
+  reachable without asking at the conversation's approval level (an AI offering
+  Auto-accept edits keeps it). Another sign-in of the same subscription is
+  excluded, because it would rotate accounts around the provider's cap. A
+  pay-per-use API key for the same AI qualifies, whether it serves as the backup
+  or is the one that ran out; in the latter case a spend cap on the key can
+  route the work to a subscription sign-in.
+- **What moves.** What was sent when the limit hit is repeated on the backup, in
+  that conversation only. The bot's configured model and its remaining
+  conversations do not change. While the limit lasts, each new turn and conversation of every
+  bot using the limited AI (from a person, a routine or a webhook) goes straight
+  to the backup without trying the limited one, and a routine run stopped by the
+  limit restarts there.
+- **How long.** The AI that ran out is parked until the reset time it announced,
+  or for one hour when it announced none or a time already past. The first turn
+  after that hour tests it again. A single model's limit holds only that model,
+  for at most six hours before a retry. Holds are written to `limit-holds.json`
+  and `limit-takeover-holds.json`, so they survive a restart, an update or a
+  stop-and-sleep of a hosted machine. A moved conversation returns when its AI's
+  limit has reset, along with one line announcing it.
 
-An engine that posts the provider's raw error as its whole reply instead of
-failing the turn (omp's ACP mode sends `429 {"type":"error",…} retry-after-ms=…`
-that way) has that turn count as failed, not as a reply, and the person reads
-it in plain words. It is a usage limit when its words say so, or when it is a
-429 whose wait runs past two minutes, and is then held until that wait ends;
-a shorter wait is a rate limit to try again after. A reply that only quotes
-such an error among other words stays a reply.
+Some engines (the `omp` engine in ACP mode, with a
+`429 {"type":"error",…} retry-after-ms=…` message) deliver the provider's raw
+error as the whole reply instead of failing the turn. Zyn AI treats that as a
+failed turn, not a reply, and shows the person plain words. It counts as a usage
+limit if its wording says so, or if it is a 429 whose wait exceeds two minutes
+(the AI is then held until the wait ends). A shorter wait means a rate limit and
+a later retry. A reply that merely quotes such an error amid other text remains
+a reply.
 
-This is on by default. Start the server with `ZIGBOT_QUOTA_SWITCH=0` to switch it
-off: then only the backups Automatic recovery names take over, and the
-notification says the bot waits. Any other value, or none, leaves it on. It
-has no setting in `config.json` yet.
+This is on by default. Start the server with `ZYNAI_QUOTA_SWITCH=0` to switch it
+off. In that mode only backups named under Automatic recovery take over, and the
+notification states that the bot waits. Every other value (or no value) keeps the
+switch on. There is no equivalent entry in `config.json`.
 
 ### When an engine is signed out
 
-When a turn stops because its AI is signed out (its sign-in expired or was
-revoked), the person hears it once, in that conversation and as a
-notification: "Claude is signed out on the Cloud. Sign in again in Settings →
-AI to keep using it.", with a Sign in button that opens those settings. Each
-later refused turn still shows that it failed, with no second notice; its
-Chief gets one incident, not one a turn. An account out of credit, which some
-engines stop the same way, is no sign-out.
+A turn that stops because its AI has been signed out (an expired or revoked
+sign-in) is announced once, inside that conversation and as a notification
+shaped
+`{engine} is signed out {where}. Sign in again in Settings → AI to keep using it.`
+A button opens those settings. Refused turns afterwards still show as failed but
+carry no second notice, and the Chief receives one incident, not one per turn. A
+depleted-credit account, which some engines also stop on, is not a sign-out.
 
-The backups a turn its AI never started would get carry on meanwhile (the
-bot's own backup AIs, or else the app-wide backup while Automatic recovery is
-on), by the same rules as a usage limit (another sign-in to the same AI is fine
-here, since nothing is rotated around a limit): the person's message is sent
-again there, every new turn and conversation starts there, and a conversation
-that moved goes back once the AI is signed in again in the app, or a turn on it
-works. No AI is picked for a sign-out by itself, so with no such backup nothing
-moves. A new turn tries the signed-out AI again an hour after its last refusal,
-unless its status still says signed out.
+Backup AIs set on the bot itself, otherwise the app-wide backup whenever
+Automatic recovery is switched on, continue the work meanwhile. The usage-limit
+rules apply, with one exception: another sign-in of the same AI is acceptable
+here, since nothing rotates around a cap. The person's message is resent there,
+new turns and conversations begin there, and a moved conversation returns after
+the AI is signed in anew from the app, or once a turn on it succeeds. Nothing is
+chosen on its own for a sign-out, so without such a backup nothing moves. A new
+turn retries the signed-out AI one hour after the latest refusal, unless its
+status shows that it is still not signed in.
 
 ### Which engine a new bot uses
 
-A saved default model (Settings, `zigbot setup`, or the New Bot
-defaults) always wins. Without one, new bots get the first engine that can
-run, in this order: a Claude account, a ChatGPT plan, Gemini, Grok (Grok Build or an xAI key), then the
-rest in the order of `instances`; OpenCode running only Zen's free no-login
-models comes last.
+A saved default model (Settings, `zynai setup`, or the New Bot
+defaults) always takes priority. Without one, a new bot receives the first engine
+able to run, ranked: a Claude account first, then a ChatGPT plan, then Gemini,
+then Grok (Grok Build, or an xAI key), and after those everything else, in the
+order of `instances`. OpenCode comes last when it offers only its free models
+that need no login.
 
-The server picks at once at start, then sends the person's own engines one
-tiny test message each in the background ("Reply with the single word OK",
-90 seconds at most), best first, stopping at the first that answers. One
-miss alone doesn't move the default: that engine is tried again two minutes
-later. Two misses in a row move the default to the best engine that
-answered; the engine is tried again ten minutes later, then once an hour.
-An engine that already answered (for example one the welcome checked) can
-take the default after a single miss. An organization's models and the
-trial credit are never tested this way. Results are kept for a day per
-engine and sign-in in `<data dir>/providers/ai-checks.json`, so a restart
-doesn't send them again. On a later start, where the engines are read one at
-a time, nothing is tested or moved until that read ends: never on the status
-the last run recorded.
+At start the server chooses immediately. Afterwards it pings each of the person's
+own engines with one small test message (the text `Reply with the single word OK`,
+with 90 seconds of patience), best first, stopping at the first reply. A single
+failure does not shift the default: that engine is retried 2 minutes later. Two
+consecutive failures switch the default to the best engine that did answer, and
+the failed one is retried after 10 minutes, then hourly. An engine that has
+already answered (say, during the welcome check) may take the default after only
+one failure. Organization models and the trial credit are left out of testing.
+Results are stored for a day per engine and sign-in at
+`<data dir>/providers/ai-checks.json`, so restarts do not repeat the test. On a
+later start, while engines are still being read one by one, nothing is tested or
+moved until that reading finishes, and a status remembered from the previous run
+is never used for it.
 
-The first bot the app made follows the default until someone writes to it
-or picks a model for it or one of its conversations: it moves only after a
-test result, only to an engine that answered, and only away from one whose
-latest test missed or that is signed out or turned off, or up to a better
-one. A status read that timed out moves nothing. No other bot ever moves. To stop the
-background test messages, start the server with `ZIGBOT_AI_CHECKS=0`.
+The first bot the app created tracks the default, up to the moment someone
+messages it or selects a model for it or for any of its conversations. Moves only
+follow a test outcome: toward an engine that replied, away from one whose latest
+test failed or is signed out or disabled, or upward to a better engine. A status
+check that timed out leaves everything as it is, and no other bot is ever moved. To stop the
+background test messages, start the server with `ZYNAI_AI_CHECKS=0`.
 
 ### The decision log
 
-Every approval decision — a rule that let a tool call through, a card that
-was shown, and a person's answer, with who gave it (the session's email or
-device label, `loopback` for the owner, `worker` for a session-less local
-service) — is appended to `<data dir>/decisions/YYYY-MM.ndjson` (0600,
-credentials redacted). Month files are kept for at least 180 days; set
-`decisions.retentionDays` in `config.json` (or through `PUT /api/config`),
-or `ZIGBOT_DECISION_RETENTION_DAYS`, to keep them longer or shorter (1–3650
-days; the environment wins). A month is deleted only once all of it is older
-than the window. An older server's `decisions.ndjson` and `.1` are still read
-and age out the same way. Admins can read it back:
+Each approval decision (a rule letting a tool call pass, a card displayed, or a
+person's reply, together with its author: the session's email or device label;
+`loopback` stands for the owner and `worker` for a local service that has no
+session) is appended to `<data dir>/decisions/YYYY-MM.ndjson` (file mode 0600,
+credentials redacted). Monthly files are kept for 180 days by default. Adjust
+that with `decisions.retentionDays` in `config.json` (or through
+`PUT /api/config`),
+or `ZYNAI_DECISION_RETENTION_DAYS`, to keep them longer or shorter (1–3650
+days; the environment wins). A month file goes only when the whole month is past
+the window. A `decisions.ndjson` file and its `.1` sibling from an older server
+remain readable and expire the same way. Admins can query it:
 
 ```sh
-curl -H "Authorization: Bearer $TOKEN" "https://zigbot.example.com/api/decisions?limit=200"
-curl -H "Authorization: Bearer $TOKEN" -o decisions.csv \
-  "https://zigbot.example.com/api/decisions.csv?from=2026-09-01&to=2026-09-30"
+curl -H "Authorization: Bearer $TOKEN" "https://zynai.example.com/api/decisions?limit=200"
+curl -o decisions.csv -H "Authorization: Bearer $TOKEN" \
+  "https://zynai.example.com/api/decisions.csv?from=2026-09-01&to=2026-09-30"
 ```
 
-The CSV has one line per decision (time, decision, source, bot, tool,
-summary, rule, unattended, answered by, thread, request); cells that would
-start a spreadsheet formula are prefixed with `'`.
+The CSV has one line per decision, with the columns `time`, `decision`, `source`,
+`bot`, `tool`, `summary`, `rule`, `unattended`, `answered by`, `thread` and
+`request`. Any cell that would start a spreadsheet formula is prefixed with `'`.
 
 ### The safety floor
 
-Full access answers every permission request for a bot, and a saved command
-answers one. The safety floor is a short never-list that neither can answer:
-a recursive delete of the filesystem root, of the home directory or of a
-top-level system directory (`rm -rf /`, `rm -rf ~`, `rm -rf /etc`);
-formatting or overwriting a disk (`mkfs` on a device, `diskutil eraseDisk`,
-`dd of=/dev/sda`, a redirection into a disk device); and a fork bomb. Making
-a filesystem in an image file or on a loop device is not on it.
+Full access settles all permission requests of a bot, and a saved command settles
+one. The safety floor is a brief never-list that neither is allowed to settle. It
+lists recursively deleting the filesystem root, the home directory or a top-level
+system directory (examples `rm -rf /`, `rm -rf ~`, `rm -rf /etc`), and wiping or
+formatting a disk (`mkfs` on a device, `diskutil eraseDisk`, `dd of=/dev/sda`, a
+redirect to a disk device), plus fork bombs. Creating a filesystem inside a disk
+image file or a loop device is excluded and is not listed.
 
-It is off unless you switch it on: set `safetyFloor.enabled` to `true` in
-`config.json` (or through `PUT /api/config`), or start the server with
-`ZIGBOT_SAFETY_FLOOR=1`, which turns it on whatever the file says.
-`GET /api/config` reports whether it is in force as `safetyFloor.enabled`.
+The default is off. Turn it on by setting `safetyFloor.enabled` to `true` in
+`config.json` (or via `PUT /api/config`), or start the server with
+`ZYNAI_SAFETY_FLOOR=1`, which turns it on whatever the file says.
+`GET /api/config` reports whether it applies as `safetyFloor.enabled`.
 
-**It is not applied on a Windows server yet.** There the setting is accepted
-and does nothing: no command is checked, denied or held, and every approval
-behaves as it does with the setting off. The server says so once at startup
-(`[safety-floor] … not applied on a Windows server yet`), and
-`GET /api/config` reports `safetyFloor.enabled: false`. Telling cmd,
-PowerShell and Git Bash apart needs to know which shell a request is for,
-which the server does not know yet.
+**Windows servers do not apply it yet.** On Windows the setting is accepted yet
+has no effect. Nothing is inspected, refused or held back, and approvals work as
+if it were off. A single start-up log line beginning `[safety-floor]` reports it (`The safety floor is switched on, but it is not applied on a Windows server yet: no command is checked.`),
+and `GET /api/config` shows `safetyFloor.enabled: false`. To tell cmd,
+PowerShell and Git Bash apart, the server would have to know which shell each
+request targets, and for now it does not.
 
-With it on, on macOS or Linux, a command on the list that a grant was about
-to allow is denied instead. The bot is told why, the conversation shows
-`Blocked by the safety floor: …`, and the decision log gets an `auto-denied`
-row with source `safety-floor`. A card you answer yourself is not overridden:
-at "Ask for approval" the request still reaches you, and your Allow stands.
+With the floor on, macOS and Linux refuse a listed command even when a grant
+would have allowed it. Two things then happen: the bot receives the reason, and
+`Blocked by the safety floor: …` appears in the conversation. The decision log
+gains a row marked `auto-denied`, with the source `safety-floor`. A card you answer in person is
+never overridden: with "Ask for approval" selected, the request is routed to you
+as before, and whatever you Allow stays allowed.
 
-A command the floor cannot read is not approved automatically either: one
-with a quote or heredoc that never closes, or longer than 32 KB. The request
-comes to you as a card instead, and the server log says so once, without the
-command. An API-key bot at Full access has no card to show, so there the call
-is refused.
+The same holds for a command the floor cannot parse, such as one with an
+unclosed quote or heredoc, or one over 32 KB: nothing approves it automatically. Such a command comes to you as a card, and the server log records that once,
+without the command itself. At Full access, a bot on an API key cannot present a
+card at all, so its call is simply refused.
 
-It reads a command as a POSIX shell line. cmd commands (`rd /s /q`,
-`format C:`) are not evaluated: a Mac or Linux machine does not run them, so
-a server there that drives a Windows machine gets no protection for what
-runs on it. PowerShell is the exception, because PowerShell 7 runs on macOS
-and Linux: what follows `pwsh -c` or `powershell -Command` is read too, both
-as a POSIX line and as PowerShell, so `pwsh -c 'rm -rf /'` and
-`pwsh -c 'Remove-Item -Recurse -Force $HOME'` are blocked.
+Commands are parsed the way a POSIX shell would. Windows cmd commands (`rd /s
+/q`, `format C:`) are not evaluated, because Mac and Linux hosts never run them.
+A server on such a host that drives a Windows machine is therefore unprotected
+for the work done there. PowerShell is covered, because PowerShell 7 also exists
+for macOS and Linux: the text after
+`pwsh -c` or `powershell -Command` is read both as POSIX and as PowerShell, so
+`pwsh -c 'rm -rf /'` and `pwsh -c 'Remove-Item -Recurse -Force $HOME'` both get
+blocked.
 
-It holds wherever the engine asks the server, and only there. API-key models
-(the chat runtime) are covered in full, at Full access and under "Always
-allow this session". So is any shell request Claude Code, Codex, Muse Code or
-an ACP agent sends, whether a saved command, a kept session allow or Full
-access would have answered it: the engine's command line travels with the
-request, so it is read even when its working directory is not known. An
-engine running its own no-ask mode never sends a request, so the floor does
-not see the command: at Full access that is Claude Code
-(`bypassPermissions`), Codex (approvals off) and the ACP agents started in
-their own yolo mode. Treat it as a net under saved commands and API-key bots,
-not as a sandbox.
+Only paths on which the engine consults the server first are covered. Models on
+API keys (the chat runtime) get full coverage, whether at Full access or under
+"Always allow this session". The same goes for each shell request from
+Claude Code, Codex, Muse Code or any ACP agent. It makes no difference if
+approval would have come from a stored command, a session allow that was kept,
+or Full access. The engine's command line accompanies the request, so the floor
+can read it even if the working directory is not known. Engines that run in
+their own no-ask mode make no request whatsoever, so their commands never come
+before the floor. At Full access, that describes Claude
+Code (`bypassPermissions`), Codex with approvals off, and ACP agents in yolo
+mode. Think of it as a safety net under saved commands and bots on API keys, and
+never as a sandbox.
 
 ### Admin activity
 
-On a workspace several people share — a hosted workspace, an email sign-in
-list that names more than one person or a whole `@domain`, or a device paired
-(or a pairing code open) with chat-only access, whether before or after the
-change — every admin change is recorded beside the decision
-log, in `<data dir>/admin-activity/YYYY-MM.ndjson` (0600), and kept for the
-same window (`decisions.retentionDays` / `ZIGBOT_DECISION_RETENTION_DAYS`; a
-quiet server prunes on a timer, and pending rows are written out at
-shutdown): settings
-(which keys changed), sign-in lists and people, pairing codes and revoked
-sessions, webhooks, MCP servers, engines and keys, bots created, deleted or
-given different permissions, spend limits and prices, and who can see a bot.
-Each row names who acted — the session's email or device label, `This
-computer` for the owner, `Command line` for `zigbot` commands such as
-`zigbot access add` — and the values before and after. Values are
-redacted: anything under a key that names a credential, every value in a
-headers or environment map, the value after a flag such as `--api-key` or
-`-k`, URL parameters such as `?key=`, a token before a URL's host
-(`https://TOKEN@host`), and key-like URL path parts (`/s/<key>/sse`) are
-written as `[hidden]`, so a key change
-shows that the key changed and never the key. Each row covers only what that
-request named or saved, so two admins changing things at the same moment are
-each credited with their own change. The desktop app, and a server one person
-uses, keep no such log.
+For a workspace shared by several people (a hosted workspace; an email sign-in
+list naming several people or an entire `@domain`; or a chat-only device, paired
+or via a still-open pairing code), each admin change is logged next to the
+decision log in `<data dir>/admin-activity/YYYY-MM.ndjson` (0600), kept for the
+same window (`decisions.retentionDays` / `ZYNAI_DECISION_RETENTION_DAYS`; a
+an idle server prunes on a schedule, and queued rows are flushed at shutdown).
+The recorded changes are bot visibility, spend caps and prices, MCP servers,
+webhooks, engines and API keys, pairing codes and revoked sessions, sign-in lists
+and people, changed settings (naming the keys), and bots that were created,
+deleted or had permissions changed. Each row names what changed and who acted,
+which is the session's email or device label, or `This
+computer` for the owner, `Command line` for `zynai` commands such as
+`zynai access add` — and the values before and after. Values are
+redacted. `[hidden]` replaces anything under a key naming a credential, all values
+of a headers or environment map, the argument after a flag like `--api-key` or
+`-k`, URL parameters like `?key=`, a token ahead of a URL's host
+(`https://TOKEN@host`), and URL path segments that look like keys
+(`/s/<key>/sse`). A key change therefore shows that the key changed, never the
+key. A row covers only what its request named or saved, so two admins acting at
+the same time each get credit for just their own change. The desktop app, and any
+server used by one person, keep no such log.
 
-**Settings → Activity** (admins, in the browser) shows these rows together
-with the cards people answered, filtered by who, what and when, and exports
-them as CSV. The same over the API:
+`Settings → Data` (admins, in the browser; the section is Activity) presents
+these rows alongside the cards that people answered, filterable by person, by
+kind and by period, with CSV export. Over the API the same data is available:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" \
-  "https://zigbot.example.com/api/admin-activity?from=2026-09-01&to=2026-09-30&what=visibility"
-curl -H "Authorization: Bearer $TOKEN" -o activity.csv \
-  "https://zigbot.example.com/api/admin-activity.csv?who=ada@company.com"
+  "https://zynai.example.com/api/admin-activity?from=2026-09-01&to=2026-09-30&what=visibility"
+curl -o activity.csv -H "Authorization: Bearer $TOKEN" \
+  "https://zynai.example.com/api/admin-activity.csv?who=ada@company.com"
 ```
 
-`what` is `all` (admin changes and answered cards, the default), `approvals`,
-`decisions` (every decision, automatic ones too), or one of `config`,
-`people`, `session`, `webhook`, `mcp`, `engine`, `bot`, `budget`,
-`visibility`; `who` matches part of a name or email; without `from` the list
-starts 30 days ago. Nothing here is sent to your organization's cloud Admin,
-which keeps its own activity log.
+The query parameter `what` accepts `all` (admin changes plus answered cards; the
+default), `approvals`, `decisions` (all decisions, including automatic ones), or
+a single category among `config`, `people`, `session`, `webhook`, `mcp`, `engine`,
+`bot`, `budget`, `visibility`. `who` does a partial match on name or email. Leave
+out `from` and the list begins 30 days back. None of this reaches the cloud Admin
+of your organization, which keeps an activity log of its own.
 
 ## Spend limits and sell prices (enterprise)
 
-With the `budgets` entitlement, **Settings → Usage → Monthly spend limit**
-caps the workspace: once the month's cost reaches it, no bot starts a turn,
-whether a person wrote, a routine fired, a peer asked or a webhook arrived,
-until an admin raises it. A warning shows at a configurable percentage, and
-admins get one in-app notification the first time each month crosses the
-warning and one when it reaches the limit (a new month or a new limit starts
-over).
+With the `budgets` entitlement, **Settings → Usage → Spend limit per month**
+it caps the workspace: no bot begins a turn, whether a person, a routine, a peer
+or a webhook triggers it, once the month's cost reaches the cap and until an admin
+raises it. A warning appears at a configurable percentage. Admins receive one
+in-app notification when the warning level is first crossed in a month and another
+when the cap is reached (a new month or a new cap resets this).
 
-The figure is every cost in the usage ledger. Claude reports its own cost
-(real on your keys, an equivalent on personal subscriptions). Codex, the
-OpenAI-compatible/OpenRouter engine, Grok, MiniMax and the ACP engines report
-tokens but no price, so the server books an **estimate** from a built-in list
-of vendor list prices (`server/model-prices.ts`, each entry with its source
-and the date it was read) and marks the row `costSource: "estimated"`. A model
-that is not in the list is unpriced and not counted; Usage says how many
-turns that was. Estimates use each vendor's standard short-context rate, so
-long prompts, cache writes and priority tiers cost more than estimated.
-DeepSeek estimates use the standard peak rate, and DeepSeek charges half that
-rate off-peak. The DeepSeek Harness (`dsh`) ACP prompt result carries no usage.
-Zig Bot reads the tokens for each model call, including subagent calls, from
-dsh's session logs. To estimate the turn's cost, it looks up the model name
-after the provider, with any trailing tag removed. Only the names DeepSeek's
-own price page lists are priced; the same model through another provider
-(Ollama Cloud, CommandCode) is billed by that provider and stays unpriced.
+The total covers every cost written to the usage ledger. Claude supplies
+its own cost figure, real when your keys are used and an equivalent for personal
+subscriptions. Tokens come back with no price from Codex,
+OpenAI-compatible/OpenRouter, Grok, MiniMax and ACP engines. The server saves an
+estimate for these and tags the row `costSource: "estimated"`. Prices come from a table built into
+`server/model-prices.ts`: vendor list prices, with each entry recording where
+and when it was read. Models missing from the table stay unpriced and out of the
+total; the Spending page says how many turns that touched. All
+estimates use the vendor's ordinary short-context rate; the real bill is higher
+for long prompts, cache writes and priority tiers. For DeepSeek the estimate
+takes the standard peak rate, and off-peak it is half of that. The DeepSeek
+Harness (`dsh`) returns no usage figures in its ACP prompt result, so Zyn AI
+takes per-call token counts, subagent calls included, from dsh's session logs. Pricing
+uses the part of the model name after the provider, minus any trailing tag. A
+price is assigned only to names listed on DeepSeek's own price page, which means
+a model reached through any other provider, like Ollama Cloud or CommandCode,
+belongs to that provider's billing and gets no price here.
 
-With the `billing` entitlement, **Sell prices** takes your own price per
-million tokens by model id, `driver/model`, or `default`, and History and the
-CSV export gain a **billable** column next to the provider's cost. For an
-engine that reports no cost, a price you set for that exact model also
-replaces the list price in its estimate; `default` is used only for models
-the list does not know. Both are plain settings in `config.json` (`budgets`,
-`billing`) and through `PUT /api/config`.
+With the `billing` entitlement, **Selling prices** takes your own price per
+million tokens by model id, `driver/model`, or `default`. The History table and
+the CSV export gain a `billable` column beside the provider's cost. When an
+engine reports no cost, a price you assign to that exact model overrides the list
+price in the estimate. `default` applies only to models missing from the list.
+Both are ordinary settings in `config.json` (`budgets`, `billing`), also
+reachable through `PUT /api/config`.
 
-## A bot that also runs outside the server
+## A bot that also runs outside of the server
 
-Some engines have their own long-running front door — a Hermes Agent Telegram
-gateway, a Slack bot, an OpenClaw session. That process is the same bot with
-the same workspace and memory, but the server did not spawn it, so it holds
-none of the turn-scoped capabilities the peer-comms tools need and cannot hand
-work to its teammates.
+Certain engines come with a long-running entry point of their own (for example a
+Hermes Agent gateway for Telegram, a Slack bot, or an OpenClaw session). Such a
+process is the bot itself, running with its own workspace and memory, though it
+was started outside the server. Being outside, it lacks the per-turn capabilities that the
+peer-communication tools need, and it cannot hand work to teammates.
 
-Give it a standing one with `external-runtimes.json` in the data directory,
-mapping the bot's id to a secret of at least 32 characters and one existing
-thread owned by that bot. Use the bot and task `threadId` from the local
-`GET /api/bots` response; selecting a different thread in the sidebar will
-not change this binding. This connects peer communications, not the external
-engine's filesystem or login configuration.
+A standing capability comes from `external-runtimes.json` in the data directory,
+which maps a bot id to a secret (32 characters or more) and to one existing
+thread that the bot owns. Read the bot's id and the task `threadId` from the
+local `GET /api/bots` answer. Choosing another thread in the sidebar does not
+change the binding. Only peer communication is wired up this way, not the
+filesystem or login setup of the external engine.
 
-For a **new** file (add entries to the existing JSON instead if already set up):
+If the file does not exist yet, create it as shown; if it does, add your entry to
+its JSON instead:
 
 ```sh
-umask 077
-BOT_ID=your-bot-id
-THREAD_ID=your-existing-thread-id
-TOKEN=$(openssl rand -hex 32)
-printf '{ "%s": {"token":"%s","threadId":"%s"} }\n' "$BOT_ID" "$TOKEN" "$THREAD_ID" > ~/.zigbot/external-runtimes.json
-chmod 600 ~/.zigbot/external-runtimes.json
+umask 077                        # keep the file private
+BOT_ID=your-bot-id               # the bot that needs the capability
+THREAD_ID=your-existing-thread-id   # one thread that bot owns
+TOKEN=$(openssl rand -hex 32)    # a fresh secret
+printf '{ "%s": {"token":"%s","threadId":"%s"} }\n' "$BOT_ID" "$TOKEN" "$THREAD_ID" > ~/.zynai/external-runtimes.json
+chmod 600 ~/.zynai/external-runtimes.json
 ```
 
-Keep the file private (`600` on Unix; restrict its Windows file permissions).
-A Unix file other users can access is ignored with a warning. It is read on
-demand, so adding, removing or rotating a token needs no restart, including
-requests waiting on a body, approval or status poll. Use a different secret
-for each bot. Deleting or archiving the bound thread disables its token; it
-never silently moves to another conversation. A bare token without `threadId`
-is rejected, including on bots that currently have just one thread.
+Keep the file private (`600` on Unix; restrict its Windows file permissions). A
+Unix file that other users can access is ignored, with a warning. It is read on
+demand, so adding, removing or rotating a token needs no restart, even for
+requests waiting on a body, an approval or a status poll. Use a different secret
+for each bot. Deleting or archiving the bound thread disables its token, and it
+never silently moves to another conversation. A bare token without `threadId` is
+rejected, including on bots that currently have just one thread.
 
 The runtime runs the bundled MCP bridge from the source checkout with the same
 bot, thread and token (replace the port with your server's actual address):
 
 ```sh
-ZIGBOT_HARNESS_URL=http://127.0.0.1:8799 ZIGBOT_BOT_ID=$BOT_ID ZIGBOT_THREAD_ID=$THREAD_ID \
-  ZIGBOT_COMMS_TOKEN=$TOKEN ZIGBOT_EXTERNAL_RUNTIME=1 \
+ZYNAI_HARNESS_URL=http://127.0.0.1:8799 ZYNAI_BOT_ID=$BOT_ID ZYNAI_THREAD_ID=$THREAD_ID \
+  ZYNAI_COMMS_TOKEN=$TOKEN ZYNAI_EXTERNAL_RUNTIME=1 \
   node --experimental-strip-types server/drivers/agents-proxy.ts
 ```
 
-Scope is deliberately narrow: the token is an *agents* capability for that
-bot's pinned thread only, and the server accepts just three kinds of route
-with it — list peers (`GET /api/internal/agents`), hand work on
-(`POST /api/internal/coordinate-bots`) and read how it went
-(`GET /api/internal/assignment-status`). Opening threads, creating bots or
-rooms, skills, memory and every other internal route answer 403. The bridge
-offers the one tool surface every turn gets (docs/runtime-contract.md §9):
-`coordinate_bots` (work; a question with `consult: true`; a one-way notice
-with `reply: "none"`) and the read-only `assignment_status`. Every call from
-the standing capability is its own root on the job
-runtime with `reply: poll`: it completes without a turn once the teammates'
-work settles, and the runtime reads the results with `assignment_status`,
-long-polling `wait_ms` (at most 240 s) on the root's `rootId` or a receipt's
-`requestId` from the same long-running process, without inventing a turn end.
-A settled hand-off never wakes the bot's own engine on that thread. The
-server still enforces peer access and approval settings. A free teammate
-starts at once; a busy one is queued on the runtime until a slot frees
-(docs/runtime-contract.md §2). Regular in-app turns keep their existing
-dispatch timing.
+The token is narrow by design: it is an agents-only capability for that bot's
+pinned thread, and the server honours exactly three route types with it. They are
+peer listing (`GET /api/internal/agents`), handing work over
+(`POST /api/internal/coordinate-bots`), and checking the outcome
+(`GET /api/internal/assignment-status`). Every other internal route (thread
+opening, creating bots or rooms, skills, memory) answers 403. The bridge exposes
+the standard tool set that every turn receives (see `docs/runtime-contract.md`,
+section 9): `coordinate_bots` (work; a question via `consult: true`; a one-way
+notice via `reply: "none"`) and the read-only `assignment_status`. Each call from
+the standing capability roots its own job on the runtime with `reply: poll`. It
+finishes without any turn once the teammates' work settles, while the runtime
+fetches results through `assignment_status`, long-polling `wait_ms` (240 s at
+most) against the root's `rootId` or a receipt's `requestId`, from that same
+long-lived process, with no invented turn end. A hand-off that has settled does
+not wake the bot's own engine on that thread. Peer access and approval settings
+remain enforced. An idle teammate starts at once, and a busy one queues in the
+runtime until a slot opens (`docs/runtime-contract.md`, section 2). Normal in-app
+turns keep their dispatch timing.
 
-The credentials stay on this server and are excluded from workspace backups;
-restoring a backup preserves destination registrations. Never put this token
-in chat or source control. Everything else the server offers still needs the
+These credentials remain on this server and are left out of workspace backups.
+Restoring a backup keeps the registrations at the destination. Do not paste the
+token into a chat or commit it to source control. All remaining server features stay behind the
 owner's session or a per-turn capability.
 
-Verification: [external runtime fixture](verification/external-runtime.md).
+The [external runtime fixture](verification/external-runtime.md) is the way to
+verify this.
 
 ## A bot stuck on a failing command
 
-Every server shows a chat notice when a bot repeats the same tool call 5, 10
+A chat notice appears whenever a bot repeats an identical tool call, at 5, 10
 and 20 times in one turn. That notice only tells you. The loop guard also tells
 the bot. In a turn you are watching, when the same whole command, file edit or
 app action fails the same way three times in a row (`loopGuard.steerAt`,
@@ -2022,26 +2083,26 @@ Commands and tools that wait for something to be ready (a health check, a poll,
 
 - To switch the note off, set `loopGuard.enabled` to `false` in `config.json`
   (or through `PUT /api/config`), or start the server with
-  `ZIGBOT_LOOP_GUARD=0`.
+  `ZYNAI_LOOP_GUARD=0`.
 - Stopping the turn is a separate choice. Set `loopGuard.enabled` to `true` (or
-  `ZIGBOT_LOOP_GUARD=1`) and `loopGuard.stopAt` (2-1000, or
-  `ZIGBOT_LOOP_GUARD_STOP_AT`), and the turn is stopped at that many identical
+  `ZYNAI_LOOP_GUARD=1`) and `loopGuard.stopAt` (2-1000, or
+  `ZYNAI_LOOP_GUARD_STOP_AT`), and the turn is stopped at that many identical
   failures of a shell command in a row, with a line in the chat that names the
   command and offers Retry. With `enabled` set to `true` the note comes at five
   failures unless `steerAt` says otherwise, waits count too, and only shell
   commands are counted.
 
-A turn nobody is watching (a routine's, a webhook's) has the guard on and is
-stopped at 20 identical failures in a row, whatever is set here: see "Keeping
-unattended bots from spending on failures".
+For unattended turns (a routine's, a webhook's) the guard is always on and ends
+the turn after 20 identical failures in a row, whatever the settings above say.
+See the section titled `Keeping unattended bots from spending on failures`.
 
-The note needs an engine that accepts a message in the middle of a turn
-(Claude Code, Codex, Pi, Muse Code). ACP agents cannot take one, so they get
+The nudge requires an engine that takes a message mid-turn (`Claude Code`,
+`Codex`, `Pi`, `Muse Code`). ACP agents cannot, so for them there is
 only the stop, and only if you set it. Bots on API models get the same kind of
 note from their own guard, inside the answer to the repeated call. Turns in a
 room are not covered yet.
 
-Bots on API models (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras, Meta, MiniMax or an
+Bots on API models (`xAI`, `Mistral`, `Groq`, `Greenference`, `ModelGo`, `Cerebras`, `Meta`, `MiniMax` or an
 OpenAI-compatible endpoint) end a turn as failed when a tool call that could
 have changed something failed and the bot then answered. The bot is first sent
 back once (twice for a model on this computer or network) to check what took
@@ -2053,298 +2114,313 @@ the turn: its step still shows as failed.
 
 ## Tool calls in one turn
 
-A bot on an API model (xAI, Mistral, Groq, Greenference, ModelGo, Cerebras,
-Meta, MiniMax or an OpenAI-compatible endpoint) may make at most 200 tool calls
-in one turn. A turn that reaches the limit stops with "Stopped after 200 tool
-calls without a final answer", and work nobody is watching continues from where
-it stopped, as for any spent budget.
+API-model bots (`xAI`, `Mistral`, `Groq`, `Greenference`, `ModelGo`,
+`Cerebras`, `Meta`, `MiniMax`, or any OpenAI-compatible endpoint) are limited to
+200 tool calls per turn. Reaching that limit ends the turn with the notice
+`Stopped after 200 tool calls without a final answer`, and unattended work
+resumes from that point like any exhausted budget.
 
-Set `maxTurnToolCalls` in `config.json` to change it, from 10 to 1000:
+The cap can be changed through `maxTurnToolCalls` in `config.json`, anywhere
+from 10 to 1000:
 
 ```json
 { "maxTurnToolCalls": 60 }
 ```
 
-A number outside that range is held to the nearest end, and anything that is
-not a number leaves the default of 200; either way the server logs one line
-saying so. The setting is read at the start of each turn, so a change applies
-from the next turn without a restart. The person can also ask a bot to change
-it (the bot's settings tool calls it `bots.maxTurnToolCalls`); there is no row
-for it in Settings. Engines that run their own agent (Claude Code, Codex, Pi,
-Muse Code and the ACP agents) keep their own limits, which this does not change.
+A number outside those bounds is pulled back to the nearest one, and a value
+that is no number leaves the default of 200 in place; either way the server logs
+a line.
+The value is read as each turn begins, so an edit takes effect from the next
+turn and needs no restart. A bot can be asked to make the change as well (the
+settings tool names it `bots.maxTurnToolCalls`), but Settings offers no row for
+it. Engines
+running their own agent (`Claude Code`, `Codex`, `Pi`, `Muse Code`, the ACP
+agents) have limits of their own, which this one leaves alone.
 
 ## Lead bots and teammates' skills
 
-A lead bot (Chief of Staff) can turn its teammates' skills on or off in one
-call. Set `teammateSkills` in `config.json` to decide how:
+Switching teammates' skills on or off in a single call is something a lead bot
+(Chief of Staff) can do, and how that goes is decided by `teammateSkills` in `config.json`:
 
-- `"apply"` (the default): the change applies as the lead bot's approval level
-  allows, as for its own skills. In a room it always waits on a card.
-- `"ask"`: every such change waits on an approval card for the person, in a
-  chat or a room, at every approval level, Full access included.
-- `"off"`: the lead bot is refused with "Changing other bots' skills is turned
-  off on this server", which it passes on, and is not offered the action. The
-  person still changes any bot's skills in that bot's settings.
+- `"apply"` (the default): the lead bot's approval level governs the change, just
+  as for its own skills. Inside a room, a card is always required first.
+- `"ask"`: every change waits for an approval card from the person (chat or
+  room); the approval level makes no difference, Full access included.
+- `"off"`: the lead bot gets this refusal message:
+  `Changing other bots' skills is turned off on this server, so nothing was changed.`,
+  passes it on, and the action is not offered to it. People can still edit each
+  bot's skills from that bot's own settings.
 
 ```json
 { "teammateSkills": "ask" }
 ```
 
-Any other value leaves `"apply"`, with one line in the log. The refusal and
-the card apply from the lead bot's next call, without a restart; the lead bot's
-list of tools drops the action from its next conversation or engine restart.
-In Advanced mode, the owner or an admin also finds it as "Lead bot can change
-teammates' skills" under Settings → You and your bots → Limits, and can ask a
-bot to change it (`bots.teammateSkills`). On a Team Cloud the same team admin
-rules apply as for every other server setting.
+Any other value falls back to `"apply"`, with one log line. A refusal or card
+applies from the lead bot's next call, no restart needed, while the action drops
+out of the lead bot's tool list at its next conversation or engine restart. With
+Advanced mode on, the owner or an admin finds the setting as
+`Lead bot can change teammates' skills` under
+`Settings → You and your bots → Limits`, Asking a bot to change it uses
+`bots.teammateSkills`. On a Team Cloud, the settings rules for team admins
+apply, exactly as they do elsewhere.
 
 ## A turn that goes silent
 
-The server stops a turn that has sent it nothing for 20 minutes
-(`ZIGBOT_TURN_STALL_MS`) and says why in the chat. Engines report a tool only
-when it starts and when it ends, so while one of the turn's tools is still
-running the turn may stay silent for up to `ZIGBOT_TOOL_STALL_MS` (default 2
-hours). Any event from the turn starts the silence over, and time spent waiting
-on a person or a computer never counts. Either way the turn stops with "no
-activity for N minutes".
+The server ends a turn from which it received nothing for 20 minutes
+(`ZYNAI_TURN_STALL_MS`) and says why in the chat. Engines report a tool only
+only when it begins and when it finishes, so as long as any tool of the turn is still
+running the turn may stay silent for up to `ZYNAI_TOOL_STALL_MS` (default 2
+hours). Every event the turn emits restarts the silence clock, and time spent
+waiting for a person or a computer is never counted. In both cases the turn ends
+with the notice `no activity for N minutes`.
 
-Both take whole milliseconds. `ZIGBOT_TURN_STALL_MS` is never below 60000 (one
-minute) and `ZIGBOT_TOOL_STALL_MS` never below `ZIGBOT_TURN_STALL_MS`. A value that
-is not a positive finite number (empty, `65m`, `0`, a negative number,
-`Infinity`, `1e309`) leaves the default. Set them in the server's environment
-and restart it; the restart stops every running turn.
+Both take whole milliseconds. `ZYNAI_TURN_STALL_MS` is never below 60000 (one
+minute) and `ZYNAI_TOOL_STALL_MS` never below `ZYNAI_TURN_STALL_MS`. A value that
+fails to be a positive finite number (blank, `65m`, `0`, negative, `Infinity`,
+`1e309`) falls back to the default. Configure these through the server's
+environment and restart. Every running turn is stopped by that restart.
 
-A turn in a room also has a limit of its own, `rooms.turnTimeoutMinutes` in
-`config.json` (default 5 minutes, 1-1440, which one conversation can replace).
-It stops a member's turn that shows no progress for that long. While one of the
-turn's tools runs, the turn may show nothing for up to 60 minutes (the longest
-an MCP call can be set to take) or the room's limit if that is longer. These two
-settings do not change it.
+Turns inside a room have an extra limit, `rooms.turnTimeoutMinutes` in
+`config.json` (default 5 minutes, 1 to 1440, and a single conversation can
+override it). It halts a member's turn that makes no progress for that duration.
+During a tool call the turn may stay quiet for up to 60 minutes (the maximum an
+MCP call can be configured for), or longer when the room's limit is larger. It
+is independent of the two server-wide stall settings above.
 
 ## Keeping unattended bots from spending on failures
 
-Work that nobody is watching (a routine, an event, work one bot hands to
-another) backs off when it keeps failing, and has an upper bound when it keeps
-going. Nothing here turns a routine off or asks you anything. Each limit that
-stops something leaves one line saying so, on the routine's run row or in the
-thread. A failure that is this server's own (it could not start another
-process, its disk is full, a tool server is down, an AI is signed out) is told
-apart from the AI's errors, because starting the same work again cannot fix it.
+Anything that runs with nobody watching (a routine, an event, work that one bot
+passes to another) is throttled when it keeps failing and capped when it keeps
+going. None of it disables a routine or asks you a question. Whenever a limit
+halts something, one line says so, either in the run row of the routine or in the
+thread. Failures that originate in this server (can't start another process, disk
+full, tool server down, AI signed out) are told apart from AI errors, since
+repeating the work cannot cure them.
 
 ### Routines and incidents
 
-A routine stays on however often it fails.
+A routine remains enabled no matter how many times it fails.
 
-A failed run starts once more by itself only when a second start can plausibly
-pass: a rate limit, a provider that is overloaded or answered with a temporary
-error, an engine that crashed or was stopped for memory (that start waits for
-room). A tool server that is down, an AI that is signed out, a full disk or an
-engine that could not be started fail the run at once. The second start sends
-one short line saying to finish the run when the engine resumes a session that
-holds the routine's instructions, or replays a conversation small enough to
-still include them. Otherwise, and always on a backup AI, after a usage-limit
-wait or for a routine that calls a /command, it sends the instructions again.
+A failed run is retried once automatically, and only if a second attempt could
+plausibly succeed: a rate limit, an overloaded or temporarily erroring provider,
+or an engine that crashed or was killed for memory (that retry waits for room).
+Tool servers that are down, a signed-out AI, a full disk, or engines that fail to
+start make the run fail immediately. The retry carries a single brief line
+telling it to complete the run. That line is used when the engine resumes a
+session that already holds the routine's instructions, or when it replays a
+conversation small enough to still contain them. In every other case (always on
+a backup AI, after waiting out a usage limit, or for a routine calling a
+/command) the instructions are sent afresh.
 
-Past these limits, something is held back and says so in one line: on the
-routine's run row, or in the Chief's "Problems to look at" chat.
+The settings below hold something back, with a one-line explanation shown in that
+routine's run row or in the Chief's own chat named `Problems to look at`.
 
 | Setting | Default | What it bounds |
 | --- | --- | --- |
-| `ZIGBOT_ROUTINE_FAILURES_BEFORE_SPACING` | `3` | The runs of one routine that may fail in a row before its next scheduled runs are spaced out. A run that completes, a change to the routine, turning it on again, or a run that failed only because the bot's AI is signed out, out of credit or at its usage limit ends the streak and the spacing. The skipped runs share one row: "Skipped 12 scheduled runs because its last runs failed, so its next tries are spaced out". From `1`. |
-| `ZIGBOT_ROUTINE_FAILURE_SPACING_MS` | `3600000` (1 hour) | How long after the failure that starts the spacing the next run waits. From `60000`. |
-| `ZIGBOT_ROUTINE_FAILURE_SPACING_MAX_MS` | `14400000` (4 hours) | How long after each later failure the next run waits. Never below `ZIGBOT_ROUTINE_FAILURE_SPACING_MS`. |
-| `ZIGBOT_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |
-| `ZIGBOT_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run when Zig Bot starts" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because Zig Bot started again soon after the start that last ran it". `0` runs them at every start. |
-| `ZIGBOT_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
-| `ZIGBOT_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. Past that the part fails with "Not started again: Zig Bot restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
-| `ZIGBOT_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
-| `ZIGBOT_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
+| `ZYNAI_ROUTINE_FAILURES_BEFORE_SPACING` | `3` | The runs of one routine that may fail in a row before its next scheduled runs are spaced out. A run that completes, a change to the routine, turning it on again, or a run that failed only because the bot's AI is signed out, out of credit or at its usage limit ends the streak and the spacing. The skipped runs share one row: "Skipped 12 scheduled runs because its last runs failed, so its next tries are spaced out". From `1`. |
+| `ZYNAI_ROUTINE_FAILURE_SPACING_MS` | `3600000` (1 hour) | How long after the failure that starts the spacing the next run waits. From `60000`. |
+| `ZYNAI_ROUTINE_FAILURE_SPACING_MAX_MS` | `14400000` (4 hours) | How long after each later failure the next run waits. Never below `ZYNAI_ROUTINE_FAILURE_SPACING_MS`. |
+| `ZYNAI_CHIEF_INCIDENT_TURNS_PER_HOUR` | `6` | The turns a Chief of Staff is started for problems in an hour, across all the chats it hears about. Past that, the Chief is not started: you are notified of each such problem, and one line in its "Problems to look at" chat counts them, names the first five chats they came from and links the newest. From `1`. |
+| `ZYNAI_STARTUP_ROUTINE_GAP_MS` | `1800000` (30 minutes) | On a server not started by the desktop app, how soon after the start that last ran them routines set to "Also run at Zyn AI startup" may run again. A start within that time leaves one row per routine: "Not run at 4 starts because Zyn AI started again soon after the start that last ran it". `0` runs them at every start. |
+| `ZYNAI_ROUTINE_RESTART_STAGGER_MS` | `30000` (30 seconds) | The time between the runs a restart cut off as each starts again, so they do not all start at once. From `0`. |
+| `ZYNAI_BURST_PART_MAX_RESTARTS` | `2` | The times a burst's part, or its merge, starts again after a restart cut it off. A part starts again only when its log shows nothing but known reads; otherwise it fails with a line that says why, and **Retry** runs it again. Past the limit the part fails with "Not started again: Zyn AI restarted while this part ran 3 times.", and the parts are posted as they came instead of merged. From `0`. |
+| `ZYNAI_ROUTINE_RUN_LIMIT_HOURS` | `3` | The hours of work a routine run may do when its routine sets no limit of its own. From `1` to `24`. |
+| `ZYNAI_ROUTINE_GOAL_RUN_LIMIT_HOURS` | `12` | The same for a room goal's run, which stays running across every member's turn. From `1` to `24`. |
 
-A run stops when it has worked for its limit, and names it: "Stopped: this run
-ran longer than the 3-hour limit". A routine that sets a limit of its own keeps
+A run ends once it has used up its limit, and the notice states which one: "Stopped: this run
+went past the 3-hour limit". A routine that sets a limit of its own keeps
 it, whatever the server's environment says.
 
-A routine every minute (`* * * * *`) is still accepted and is spaced out the
-same way. Identical failures are told to you and to the Chief once: two
-failures that differ only in ids, paths, long numbers or times count as the
-same, while different exit codes, HTTP statuses or models do not.
-A Chief told of a failure that is this server's own is told not to retry it.
+A once-a-minute routine (`* * * * *`) remains valid and gets the same spacing.
+Repeated identical failures are reported to you and the Chief a single time. Two
+failures count as identical even if they differ in ids, paths, long numbers or
+timestamps, but other exit codes, HTTP statuses or models make them different.
+When a failure belongs to this server itself, the Chief is told not to retry.
 
-Any value that is not a whole number in range leaves the default. Set them in
-the server's environment and restart it.
+Values that are not whole numbers within range fall back to the default. These
+are set in the server's environment, and the server must be restarted afterwards.
 
 ### Hand-offs and unattended turns
 
-A turn with a person waiting in the chat keeps the limits described under
-"A turn that goes silent".
+Under the heading `A turn that goes silent` you find the limits for a turn that
+someone is watching in the chat.
 
-A turn nobody is watching is one a routine, a webhook or an app event started,
-or work a bot handed on from such a turn. Past any of these it is stopped, and
-its thread (and a routine's run row) gets one line saying which:
+A turn nobody is watching is one begun by a routine, webhook or app event, or
+work passed on by a bot from such a turn. When any of these limits is exceeded,
+the turn is halted and a line naming the limit lands in its thread (and on a
+routine's run row):
 
 | Setting | Default | What it bounds |
 | --- | --- | --- |
-| `ZIGBOT_UNATTENDED_TURN_MAX_MS` | `14400000` (4 hours) | The time one such turn may work. Time it waits on a person or a computer is not counted. From `60000`. |
-| `ZIGBOT_UNATTENDED_TURN_MAX_REQUESTS` | `400` | The requests one such turn may make to its AI. A usage report that names its call counts that call once however often it repeats; reports without a name count one call per step between tool calls; the tool calls count instead when that is the larger number. |
-| `ZIGBOT_UNATTENDED_TURN_MAX_DENIALS` | `5` | The permission requests of one such turn that may be denied or go unanswered (each unanswered one waits 15 minutes first). One a person denies is not counted. |
-| `loopGuard.unattendedStopAt`, or `ZIGBOT_LOOP_GUARD_UNATTENDED_STOP_AT` | `20` | The times in a row one shell command may fail the same way. For such a turn the loop guard (see "A bot stuck on a failing command") is on whatever `loopGuard.enabled` says, with its note at `loopGuard.steerAt` and its stop here, or at `loopGuard.stopAt` if that is lower. `2`-`1000`. |
-| `ZIGBOT_HANDOFF_MAX_FAILURES` | `5` | For work nobody is waiting on: work one request handed to other bots that may fail in a row, with none completing between. At that many the request is stopped with a line naming the last failure. |
-| `ZIGBOT_HANDOFF_MAX_TURNS` | `300` | For work nobody is waiting on: the turns one request may hand out in all, across every bot it hands work to. Nothing renews it. Past it no more work is handed out, and the bot that asked still gets one turn to wrap up what came back. |
+| `ZYNAI_UNATTENDED_TURN_MAX_MS` | `14400000` (4 hours) | The time one such turn may work. Time it waits on a person or a computer is not counted. From `60000`. |
+| `ZYNAI_UNATTENDED_TURN_MAX_REQUESTS` | `400` | The requests one such turn may make to its AI. A usage report that names its call counts that call once however often it repeats; reports without a name count one call per step between tool calls; the tool calls count instead when that is the larger number. |
+| `ZYNAI_UNATTENDED_TURN_MAX_DENIALS` | `5` | The permission requests of one such turn that may be denied or go unanswered (each unanswered one waits 15 minutes first). One a person denies is not counted. |
+| `loopGuard.unattendedStopAt`, or `ZYNAI_LOOP_GUARD_UNATTENDED_STOP_AT` | `20` | The times in a row one shell command may fail the same way. For such a turn the loop guard (see "A bot stuck on a failing command") is on whatever `loopGuard.enabled` says, with its note at `loopGuard.steerAt` and its stop here, or at `loopGuard.stopAt` if that is lower. `2`-`1000`. |
+| `ZYNAI_HANDOFF_MAX_FAILURES` | `5` | For work nobody is waiting on: work one request handed to other bots that may fail in a row, with none completing between. At that many the request is stopped with a line naming the last failure. |
+| `ZYNAI_HANDOFF_MAX_TURNS` | `300` | For work nobody is waiting on: the turns one request may hand out in all, across every bot it hands work to. Nothing renews it. Past it no more work is handed out, and the bot that asked still gets one turn to wrap up what came back. |
 
-The three `ZIGBOT_UNATTENDED_TURN_*` settings and
-`ZIGBOT_LOOP_GUARD_UNATTENDED_STOP_AT` also take `off`; `loopGuard.unattended:
-false` in `config.json` does the same for the loop guard. Any other value that
-is not a whole number in range leaves the default. Set them in the server's
-environment and restart it.
+The three `ZYNAI_UNATTENDED_TURN_*` settings and
+`ZYNAI_LOOP_GUARD_UNATTENDED_STOP_AT` also take `off`; `loopGuard.unattended:
+false` in `config.json` turns the loop guard off there too. A value that is not a
+whole number inside the range reverts to the default. Put them in the server's
+environment, then restart.
 
-For work nobody is waiting on, work that fails no longer renews a request's
-hand-off limits (64 hand-offs, 96 turns and 48 wake-ups since any work last
-completed): only work that completes does. A request a person made keeps the
-earlier behaviour and none of the limits above end it on failures alone: the
-bot that asked is resumed after each failure and decides. When handed-off work
-failed for a reason in the server's own failure words (not anything the bot
-said), the bot that asked is told: for this server (it could not start a
-process, its disk is full), that sending it again anywhere fails the same way;
-for one teammate's own setup (a tool server down, its AI signed out), which
-teammate, and that another teammate may do it.
+For hand-offs nobody waits on, failed work does not renew the request's hand-off
+allowances (64 hand-offs, 96 turns, 48 wake-ups counted since work last
+completed). Only completed work does. A person's own request is treated
+differently: none of the limits above ends it merely because of failures. The
+asking bot is resumed after each failure and decides. If handed-off work failed
+for a reason that is expressed in the server's own failure vocabulary (never
+something the bot wrote), the asking bot is informed. If the failure is this
+server's (a process could not be started, or its disk is full), it is told that
+retrying elsewhere fails identically. If it is a single teammate's own
+configuration (tool server down, AI signed out), it is told which teammate is
+affected, and that a different teammate could take it.
 
 ### Pausing every bot
 
-A paused bot's routines skip quietly and leave a row saying so.
+Routines of a paused bot are skipped without fuss, leaving a row that says so.
 
-**Pause every bot** (any bot's menu in the sidebar, under More) pauses all of
-them at once, the bots made later included. It is the same pause as
-**Pause bot** ([Pausing a bot, a department or every bot](pausing-bots.md)): work in
-progress stops as Stop does, and until **Resume every bot** each routine or
-webhook run that comes due is let go with one line in its run log, "Every bot
-is paused, so <bot> takes no new work. Resume every bot from any bot's menu in
-the sidebar." A message to a bot is refused with the same line. Resuming leaves
-a bot or department that was paused by itself paused.
+**Pause all bots** (any bot's menu in the sidebar, under More) pauses all of
+them in one go, including bots created afterwards. It works like `Pause bot`
+([Pausing a bot, a department or all bots](pausing-bots.md)), and work in
+progress stops as Stop does, and until **Resume all bots** each routine or
+webhook run that comes due is let go with one line in its run log, "All bots
+are paused, so <bot> won't take new work. To resume all of them, use any bot's menu in the sidebar." A message to a bot is refused with the same line. Resuming leaves
+any bot or department that was paused individually still paused.
 
-From a terminal, to stop spending at once:
+To halt spending immediately from a terminal:
 
 ```sh
-zigbot bots pause --all      # zigbot bots resume --all undoes it
-zigbot stop --all            # or only stop the work running now, pausing nothing
+zynai bots pause --all      # zynai bots resume --all undoes it
+zynai stop --all            # or only stop the work running now, pausing nothing
 ```
 
-Both are admin requests, so they need you signed in (`zigbot login`),
-except on a server you started with `zigbot serve` whose loopback trust is
-`owner` (see "Loopback trust: owner or service"). With a token instead:
+Both are admin requests, so they need you signed in (`zynai login`),
+except on a server you started with `zynai serve` whose loopback trust is
+`owner` (see the section titled `Loopback trust: owner or service`). With a token
+instead:
 
 ```sh
-curl -X POST http://127.0.0.1:8799/api/paused -H "Authorization: Bearer $(cat ~/omb-admin.token)" \
+curl -X POST http://127.0.0.1:8799/api/paused -H "Authorization: Bearer $(cat ~/zynai-admin.token)" \
   -H 'content-type: application/json' -d '{"kind":"all","paused":true}'
 ```
 
-It has no setting: the pause is kept in `paused-bots.json` in the data
-directory and lasts across restarts until it is resumed.
+There is no setting for it. The pause is saved in `paused-bots.json` in the data
+directory and survives restarts until resumed.
 
 ## Updating
 
-Self-hosted servers follow the **stable** channel: a released version that our
-own Clouds have run for 48 hours, named by the image tag `stable` and by
-[`stable.json`](https://raw.githubusercontent.com/Ayyappan9115/zigbot-releases/main/channels/stable.json).
-`latest` follows `main` and is not for a server you rely on. The update check
-(`GET /api/updates/check`, **Check for updates** in the app) compares the
-server with the stable version; `ZIGBOT_UPDATE_CHANNEL=newest` makes it follow
+A self-hosted server tracks the stable channel, meaning a release that the
+project's own hosted servers have run for 48 hours, published in
+[`stable.json`](https://raw.githubusercontent.com/Ayyappan9115/zyn-ai-releases/main/channels/stable.json).
+The `newest` channel follows every release and should not be used on a server you depend on.
+The update check (`GET /api/updates/check`, `Check for updates` in the app) compares the
+server with the stable version; `ZYNAI_UPDATE_CHANNEL=newest` makes it follow
 every release instead.
 
 No stable version is published yet.
 
-A server installed with the [installer](deploy-vps.md#quick-start-one-command-on-your-own-domain)
-updates with `sudo /opt/zigbot/update.sh` (`/opt/openmausbot` for one installed with 0.1.203 or earlier), which the installer puts there.
-Its admins can also press **Update server** under **Updates** on the server's own page in Settings (the first one, named after the server), which runs
-that same script on the server; a Docker checkout gets the button with
-`sudo deploy/update-runner.sh --install`. Until the bots' sandbox is on for
-self-hosted servers, a bot can ask for the same update, so the runner allows only
-the standard forward update, once per stable release, and never removes your own
-copy of the data. [How it works and
-what it can and cannot do](deploy-vps.md#from-the-app-update-server).
+Any server that the [installer](deploy-vps.md#quick-start-one-command-on-your-own-domain)
+updates with `sudo /opt/zynai/update.sh`, which the installer puts there.
+Its admins can also press `Update server` in the `Updates` row on the server's
+own page in Settings (`Settings → Overview` for that server), which runs the same
+script there. For a Docker checkout the button comes from
+`sudo deploy/update-runner.sh --install`. Because the bots' sandbox is not yet on
+for self-hosted servers (so a bot could request the same update), the runner
+permits only the normal upgrade, once for each stable release, and never deletes
+your own copy of the data.
+For what it can and cannot do, and how it works, see
+[What it can and cannot do, and how it works](deploy-vps.md#from-the-app-update-server)
+in the VPS guide.
 
 ```sh
-cd deploy && git pull && ./update.sh                                    # Docker: copy the data, update, roll back on failure
-git pull && pnpm install && sudo systemctl restart zigbot          # from source
+# Docker: copies the data, updates, rolls back if it fails
+cd deploy && git pull && ./update.sh
+git pull && pnpm install && sudo systemctl restart zynai          # from source
 ```
 
-`deploy/update.sh` is the whole routine for a Docker Compose install: the
-stable image by digest, a copy of `/data` first, a health check that includes
-"an engine can still start a bot", and the old image and the copy put back
-when the check fails. It is safe to interrupt and to run twice, carries on
-when the terminal closes, never goes to an older version unless told to
-(`--allow-older`; a server on `latest` moves to stable once the stable version
-is newer than the one it reports), and asks before it puts back data from an
-update an earlier run left unfinished.
-[Every step, the rollback and the exit codes](deploy-vps.md#update).
+`deploy/update.sh` is the complete procedure for a Docker Compose install. It
+fetches the stable image by digest, makes a copy of `/data` beforehand, and runs
+a health check that covers whether an engine can still start a bot. On failure
+the previous image and the copy are restored. Interrupting it is safe, so is
+running it twice, and it continues after the terminal closes. It refuses to go to
+an older version unless told with `--allow-older` (a server following a `newest`
+build follows stable as soon as stable is newer than what it reports), and it
+asks before restoring data left from an earlier unfinished update. For every
+step, how rollback works and the exit codes, read
+[the VPS page's update section](deploy-vps.md#update).
 
-For the [fixed-prefix Linux npm service](deploy-vps.md#paths-a-and-c-npm-with-the-service-above),
-run `sudo ./deploy/update-npm.sh` from a trusted checkout on the server. The
-[manual steps](deploy-vps.md#manual-update) cover custom units. For a foreground invocation,
-`npx --yes zigbot@X.Y.Z serve --tunnel` selects a particular published
-release; replace `X.Y.Z` with that version.
+The [Linux npm service with a fixed prefix](deploy-vps.md#paths-a-and-c-npm-with-the-service-above)
+is updated with `sudo ./deploy/update-npm.sh`, launched out of a checkout you
+trust, on the server itself. Custom units are covered by the
+[manual steps](deploy-vps.md#manual-update). For a foreground invocation,
+`npx --yes zynai@X.Y.Z serve --tunnel` selects a particular published
+release. Replace `X.Y.Z` with that version.
 
-The desktop and phone apps work with any server version that was the stable
-one within the last 90 days. An older server keeps running, but the app says
-it is behind, and newer features may not work until it is updated.
+Desktop and phone apps accept any server version that was stable at some point in
+the last 90 days. An older server still runs, but the app flags that it lags and
+that newer features might not work until the server is updated.
 
-Routines and queued work survive restarts. A teammate turn in flight runs
-again once at the next start, told to check what it already did, and the bot
-that asked for it is told. A person's own turn and a running routine are not
-run again: the conversation says it was interrupted. Update between runs
-where you can.
+On a restart, routines and queued work persist. A teammate turn that was in
+flight runs once more at the next start, with a reminder to verify what it has
+done so far, and the bot that requested it is informed. A person's own turn, and a
+routine already running, are not rerun, and the conversation says it was
+interrupted. Prefer updating between runs.
 
-Stop the server before a filesystem backup so SQLite is copied consistently.
-Back up the entire app data directory and, separately, the service user's
-engine credentials, browser state, and external workspaces. For Docker, the
-whole `/data` volume includes the CLI homes. See the
-[backup and restore instructions](deploy-vps.md#back-up) for the exact scope
-and stop/start commands.
+Stop the server before a filesystem-level backup so SQLite is copied
+consistently. Take the whole app data directory plus, kept apart, the service
+user's engine credentials, plus browser state, plus external workspaces. In
+Docker the entire `/data` volume already holds the CLI homes. The exact scope and
+the stop and start commands are in the
+[instructions for backup and restore](deploy-vps.md#back-up).
 
 ### The doctor: checking and repairing the data
 
-The doctor checks a server's data folder and repairs what can be repaired
-without losing anything. It runs by itself on the first start of each new
-version, before the server reads its data. It writes one log line for each
-thing it found, and adds a short `doctor` summary to `/api/health` (as seen by
-the owner): the names of the checks it fixed and of those left for you, never a
-path. When the new version fails its health check, `update.sh` runs that
-version's doctor with `--fix`. If the doctor repairs something, the update
-starts the new version once more; otherwise it rolls back as before.
+Think of the doctor as a checker for a server's data folder: it inspects the
+folder and mends what can be mended with no loss. It runs on its own at the first
+start of every new version, ahead of the server reading its data. It logs one
+line per finding, and puts a short `doctor` summary into `/api/health` (visible
+to the owner): the names of checks it repaired and of those left to you, never
+any path. If the new version fails its health check, `update.sh` invokes that
+version's doctor with `--fix`. When the doctor repaired something, the update
+boots the new version a second time. Otherwise it rolls back.
 
-You can run it yourself, as the server's user:
+You may also start it by hand as the server's user:
 
 ```sh
-zigbot doctor --data                 # check and report; changes nothing
-zigbot doctor --data --fix           # also apply the safe repairs (stop the server first)
-zigbot doctor --data --json          # the report as JSON
-docker compose exec omb zigbot doctor --data   # Docker
+zynai doctor --data                 # check and report; changes nothing
+zynai doctor --data --fix           # also apply the safe repairs (stop the server first)
+zynai doctor --data --json          # the report as JSON
+docker compose exec zynai zynai doctor --data   # Docker
 ```
 
-`--data-dir DIR` points it at another folder. It exits 0 when everything is
-fine (after `--fix`, fine now) and 8 when a problem is left. `--fix` changes
-nothing when it runs as a user other than the data folder's owner (Linux and
-macOS).
+`--data-dir DIR` aims it at a different folder. Exit code 0 means all is well
+(after `--fix`, well by then), and 8 means a problem remains. On Linux and macOS,
+`--fix` modifies nothing when any user other than the owner of the data folder
+runs it. The checks are:
 
-| Check | Looks at | Repaired by `--fix` |
+| Check | What it inspects | What `--fix` repairs |
 |---|---|---|
-| Data format | `data-format.json` | Never. Data from a newer version stops every repair: install that version, or roll back. |
-| Data folder lease | `zigbot-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
-| Folders | the data folder, `events`, `native` | Missing folders are made. |
-| Bots and rooms | `bots.json`, `groups.json` | A damaged file (not a whole list) is put back from the whole temp file of a save that was cut short. With no such copy, a copy of the damaged file is kept and you are told how to restore it. A file this user cannot read at all is reported as not checked and left alone. |
-| Unfinished saves | `<file>.<pid>.<id>.tmp` at the top of the data folder | Moved into the backup. |
-| Engine-run records | `engine-runs/` | Records with neither a server nor a process to stop are moved into the backup. |
-| Messages database | `messages.db` | SQLite's `quick_check`. A write-ahead log over 64 MB is folded back into the database. A damaged database is reported, never rewritten. One that cannot be opened (permissions, another program's lock) is reported as not checked, not as damaged. |
-| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600). Not on Windows. |
-| Settings file | `config.json` | Never: it tells you `zigbot config restore latest` when dated copies exist. |
+| Data format | `data-format.json` | Never. Data written by a newer version blocks all repairs: install that version or roll back. |
+| Data folder lease | `zynai-server.lease` | A lease a dead process on this machine left is retired. A live server means nothing is changed. |
+| Folders | the data folder itself, `events` and `native` | Absent folders are created. |
+| Bots and rooms | `bots.json`, `groups.json` | A damaged file is rebuilt from the complete temp file of an interrupted save. With no such copy, the damaged file itself is set aside and you receive restore instructions. Unreadable for this user? It is reported unchecked and left alone. |
+| Unfinished saves | `<file>.<pid>.<id>.tmp` in the data folder's top level | Moved into the doctor's backup folder. |
+| Engine-run records | `engine-runs/` | Copied into the backup: records whose process and server have both vanished. |
+| Message database | `messages.db` | SQLite's `quick_check`. A write-ahead log above 64 MB is merged back into the database. Damaged databases are reported and never rewritten. A database that cannot be opened (permissions, a lock held by another program) counts as not checked, not damaged. |
+| Private files | `config.json`, `sessions.json`, `bots.json`, `messages.db`, … | Made owner-only (0600), except on Windows. |
+| Settings file | `config.json` | Never: it tells you `zynai config restore latest` when dated copies exist. |
 
-Before changing anything, a repair copies it into
-`<data>/doctor-backups/<time>/`, with a `manifest.json` that lists what changed
-(for a file mode, the old mode). When a new run copies something, earlier runs
-go: any beyond the ten newest, and, oldest first, as many as it takes to bring
-the earlier runs together under 2 GB. A run that kept a copy of `bots.json` or
-`groups.json` stays for at least 30 days either way. The copies stay on that
-computer and are not part of a workspace backup.
+Before any repair changes something, it copies the original into
+`<data>/doctor-backups/<time>/`, plus a `manifest.json` listing what changed (the
+previous mode for a file-mode change). Whenever a new run copies something, older
+runs are dropped: everything past the ten newest, and then oldest first until the
+older runs together fit under 2 GB. A run holding a copy of `bots.json` or
+`groups.json` is kept at least 30 days regardless. The copies stay on the machine
+where they were made, so a workspace backup does not include them.
 
-As a server starts, the doctor reads `messages.db` through and copies it before
-a checkpoint only while it and its write-ahead log come to 256 MB or less, so an update never waits on a large database;
-`zigbot doctor --data` does both at any size.
+At server start, the doctor reads `messages.db` end to end, and takes a copy ahead
+of a checkpoint only when it and its write-ahead log total at most 256 MB, so
+updates never wait on a large database;
+`zynai doctor --data` does both at any size.

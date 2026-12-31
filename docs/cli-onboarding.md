@@ -1,81 +1,81 @@
 # Terminal setup
 
-The terminal command is not published to npm yet, so `npm install -g zigbot` and `npx zigbot` do not work. Install [Node.js](https://nodejs.org/) 24 or newer and [pnpm](https://pnpm.io/), then run it from a checkout of this repository:
+The terminal command is not published to npm yet, so `npm install -g zynai` and `npx zynai` do not work. Install [Node.js](https://nodejs.org/) 24 or newer and [pnpm](https://pnpm.io/), then run it from a checkout of this repository:
 
 ```sh
 pnpm install
-pnpm zigbot
+pnpm zynai
 ```
 
-Everywhere below, `zigbot` means `pnpm zigbot` (for example `pnpm zigbot setup`). The built desktop app and the Docker and Podman installers in [self-hosting](self-hosting.md) need no Node.
+Everywhere below, `zynai` means `pnpm zynai` (for example `pnpm zynai setup`). The built desktop app and the Docker and Podman installers in [self-hosting](self-hosting.md) need no Node.
 
-Use the same command next time. The first launch guides you through setup; later launches reuse your saved AI connection and phone-access choice. `zigbot start` is the same as the bare command. If that workspace is already running, Zig Bot opens it instead of starting a second server.
+Use the same command next time. The first launch guides you through setup; later launches reuse your saved AI connection and phone-access choice. `zynai start` is the same as the bare command. If that workspace is already running, Zyn AI opens it instead of starting a second server.
 
 ## First launch
 
-The setup wizard uses Clack. Use ↑/↓ and Enter to select an option. Plain terminals show numbered choices instead.
+Setup is a Clack wizard. Choose with `↑`/`↓` and `Enter`; in a basic terminal the options are numbered.
 
-1. Choose ChatGPT/Codex, Claude Code, or an API service. Existing supported connections are also listed.
-2. Sign in with the provider, or paste an API key into the hidden prompt. Setup asks before installing a missing Codex or Claude CLI. Codex also offers device-code sign-in for a remote terminal. API choices include OpenAI, OpenRouter, Groq, and other OpenAI-compatible endpoints.
-3. Choose a model and save. An API connection asks permission to send a short test message, which the provider may charge for. Native CLI setup confirms sign-in; it does not test the chosen model with a message. Model access is checked when you send one.
-4. Optionally connect a phone, or choose **Skip for now**. Your AI setup is already saved before this step.
+1. **Provider.** Pick `ChatGPT/Codex`, `Claude Code` or an API service. Supported connections you have already configured are listed too.
+2. **Sign-in.** Log in with the provider, or type an API key into a masked prompt. If the Codex or Claude command-line tool is missing, Zyn AI asks before installing it. Codex also offers device-code login for remote shells. For API access you can choose `OpenAI`, `OpenRouter`, `Groq`, or any other OpenAI-compatible endpoint.
+3. **Model and save.** With an API key, Zyn AI asks consent to send a tiny probe message, which might be billed. A native CLI connection only checks your login and never probes the model; whether you have access shows up at the first send.
+4. **Phone.** Optional: pick `Skip for now` to bypass it. Your AI settings are already stored by then.
 
-The workspace then starts and opens its local address in a browser on this computer. On SSH or a computer without a graphical desktop, open the printed address using an appropriate connection instead. Automatic browser opening only uses the local address; `--no-open` disables it.
+Next the workspace starts and a tab opens on this computer at the local address. Over SSH, or on a machine with no desktop, you have to reach the printed address yourself by some other route, because automatic launching targets only the local address. `--no-open` suppresses it.
 
-Keep the terminal open while using your bots. This runs a foreground server, not an installed background service. Ctrl-C stops the server without deleting saved work; closing the browser alone does not stop it. Bots keep working only while the computer and server are running.
+Keep that terminal open: the process runs inside it and is not a system service. Press `Ctrl-C` to end it; your data stays intact, and closing a browser tab does not stop it. Bots run only while your computer and the server are both up.
 
-Codex and Claude Code support agent tools. API-key connections currently support chat only. A ChatGPT or Claude subscription does not include separately billed API usage. Changing the saved default affects **new bots only**; existing bots and conversations keep their settings.
+Agent tooling comes from Codex and Claude Code. For the time being, API keys give you chat alone. Chat subscriptions leave out metered API use. If you alter the stored default, **new bots only** pick it up; bots and chats that exist keep theirs.
 
 ## Optional phone access
 
-A phone cannot connect to this computer's `localhost` address. The harness also does not listen on your LAN address. The guide does not create a phone QR until a configured HTTPS address has been checked against this workspace.
+Your phone cannot reach this computer's `localhost`, and the launcher does not bind the LAN address either. A phone QR code shows up only after a configured HTTPS address has passed a check against this workspace.
 
-Choose one connection method:
+Pick one connection method:
 
-- **Managed HTTPS address (not available yet):** this needs the Zig Bot hosted tunnel and accounts service, which is not running, so prefer Tailscale or your own HTTPS address below. Where it is offered, setup asks explicit permission for a public endpoint through Cloudflare and a possible connector download. Device pairing protects chat and settings; the pairing page and basic server identity remain publicly reachable. Sign in to an **Zig Bot account** using an emailed code, or reuse this machine's saved account. This account is separate from ChatGPT, Claude, or an API-provider account. The connection stays active while Zig Bot runs.
-- **Existing Tailscale:** both computer and phone must already be signed in to the same tailnet, with HTTPS certificates enabled. Setup asks before enabling HTTPS serving to that tailnet; it does not install or sign in to Tailscale for you.
-- **Existing HTTPS address (advanced):** supply the origin of a reverse proxy you already configured, such as `https://zigbot.example.com`. Do not paste a password, path, query, or pairing code. Entering an address does not create the proxy or open a LAN listener.
+- **Managed HTTPS address (not available yet):** this needs the Zyn AI hosted tunnel and accounts service, which is not running, so prefer Tailscale or your own HTTPS address below. Where it is offered, setup asks explicit permission for a public endpoint through Cloudflare and a possible connector download. Device pairing protects chat and settings; the pairing page and basic server identity remain publicly reachable. Sign in to an **Zyn AI account** using an emailed code, or reuse this machine's saved account. This account is separate from ChatGPT, Claude, or an API-provider account. The connection stays active while Zyn AI runs.
+- **Existing Tailscale:** your computer and phone are logged in to one tailnet that has HTTPS certificates switched on. Setup asks for your approval before it turns on HTTPS serving there. Installing Tailscale and logging in stay your job.
+- **Existing HTTPS address (advanced):** supply the origin of a reverse proxy you already configured, such as `https://zynai.example.com`. Do not paste a password, path, query, or pairing code. Entering an address does not create the proxy or open a LAN listener.
 
-After the connection is ready:
+When the link is ready, do this on your phone:
 
-- **iPhone/iPad:** scan the QR with Camera to open Safari. If you already have the Zig Bot iOS app, use its pairing scanner or paste the full link there.
-- **Android:** the QR is an app link, so scan it inside the Zig Bot app. To use a browser instead, open the web address printed above it and type the code.
+- **iPhone/iPad:** point the Camera at the QR code, which launches Safari. With the Zyn AI iOS app installed, scan in the app instead, or paste the whole link into it.
+- **Android:** the QR code encodes an app link, so scan it from inside the Zyn AI app. To go through a browser, open the web URL shown above the QR code and enter the code by hand.
 
-Choose **Connect** on the phone. Scanning alone is not a successful pairing. The code is private, single-use, and works for 10 minutes. Guided phone pairing grants client access for chat and approvals, not settings or pairing administration.
+Then tap **Connect** on the phone, because scanning alone does not pair it. The code is private and single-use, and it expires after `10 minutes`. The guided flow grants a client permission that covers chat and approvals, while settings and pairing admin stay out.
 
-If the workspace starts but its HTTPS check fails, the local workspace remains usable and no phone code is created. Fix the connection and run `zigbot pair` in another terminal to try again. A missing account, connector, or Tailscale prerequisite can prevent startup; follow the printed error, or use `zigbot --local`. To add phone access after skipping it, stop the server, run `zigbot setup`, then start it again.
+If the workspace starts but its HTTPS check fails, the local workspace remains usable and no phone code is created. Fix the connection and run `zynai pair` in another terminal to try again. A missing account, connector, or Tailscale prerequisite can prevent startup; follow the printed error, or use `zynai --local`. To add phone access after skipping it, stop the server, run `zynai setup`, then start it again.
 
 ## Commands
 
-The examples below assume a global install; prefix them with `npx` otherwise.
+The commands below are written as `zynai`, which means `pnpm zynai` run from a checkout. There is no global install and no `npx` use, because the package is not published.
 
 | Command | Use |
 | --- | --- |
-| `zigbot` | Set up once, then start with saved settings. |
-| `zigbot setup` | Revisit AI and optional phone setup, save, and exit without starting. This is not a reset. |
-| `zigbot --no-open` | Start without opening a browser. |
-| `zigbot --local` | Ignore saved remote access for this launch; keep the saved choice for next time. |
-| `zigbot --no-pair` | Suppress phone setup prompts and pairing invitations. This does **not** turn off saved remote access; use `--local` for that. |
-| `zigbot pair` | Create another phone invitation while the configured workspace and HTTPS connection are running. |
-| `zigbot devices` | List paired devices; `zigbot devices revoke ID` signs one out. |
-| `zigbot serve` | Start without onboarding prompts or automatic browser opening; specify remote-access flags explicitly for a service. |
-| `zigbot account login` | Sign in to a Zig Bot account for `--tunnel` (hosted service, not available yet); this does not sign in to an AI provider or start the tunnel. |
+| `zynai` | Set up once, then start with saved settings. |
+| `zynai setup` | Revisit AI and optional phone setup, save, and exit without starting. This is not a reset. |
+| `zynai --no-open` | Start without opening a browser. |
+| `zynai --local` | Ignore saved remote access for this launch; keep the saved choice for next time. |
+| `zynai --no-pair` | Suppress phone setup prompts and pairing invitations. This does **not** turn off saved remote access; use `--local` for that. |
+| `zynai pair` | Create another phone invitation while the configured workspace and HTTPS connection are running. |
+| `zynai devices` | List paired devices; `zynai devices revoke ID` signs one out. |
+| `zynai serve` | Start without onboarding prompts or automatic browser opening; specify remote-access flags explicitly for a service. |
+| `zynai account login` | Sign in to a Zyn AI account for `--tunnel` (hosted service, not available yet); this does not sign in to an AI provider or start the tunnel. |
 
-`start` accepts the same server options as `serve`, including `--port`, `--data-dir`, `--tailscale`, `--tunnel`, and `--public-url`. Keep using your custom data directory and port when starting or pairing:
+`start` takes every server option that `serve` does (for example `--port`, `--data-dir`, `--tailscale`, `--tunnel` and `--public-url`). If you use a non-default data directory or port, repeat it on every start and every pairing run:
 
 ```sh
-zigbot setup --data-dir /path/to/omb-data --port 8799
-zigbot --data-dir /path/to/omb-data --port 8799
+zynai setup --data-dir /path/to/zynai-data --port 8799
+zynai --data-dir /path/to/zynai-data --port 8799
 ```
 
-Setup needs an interactive terminal. Later starts can run without one once setup is complete. Stop a running server before changing its setup or access mode: `--local` does not turn off a remote connection belonging to a server that is already running. You do not need to delete configuration, bots, or conversations to reconfigure it.
+An interactive terminal is required for setup. Once setup is done, you can run non-interactively. Stop the server before editing its setup or access mode: an instance that is already up keeps hold of any remote link, and `--local` cannot release it. None of this requires removing configuration, bots or conversations.
 
 ## Credentials and cancellation
 
-API keys are hidden while typed or pasted. New API connections save their key in the data directory's `config.json` as **plaintext, not encrypted**, with owner-only permissions (`0600`) on Unix. Managed-access account credentials in `tunnel-account.json` are also plaintext with `0600` permissions on Unix. Keep these files and backups private. Native provider sign-in credentials are managed by the provider's own CLI.
+As you type a key, it is masked. When you add an API connection, its key goes into `config.json` in the data directory, stored as plain text (not encrypted) and with mode `0600` on Unix. For managed access, the account's credentials are kept in `tunnel-account.json`; that is plain text too, `0600` on Unix. Keep both files and their backups private. Logins to native providers are handled by that provider's own CLI.
 
-The packaged desktop app does not keep your AI provider and service keys there: it encrypts them with the operating system (Keychain on macOS, DPAPI on Windows, the system secret store on Linux, where a desktop without one gets only Electron's fixed-key obfuscation) in `credentials.bin` and moves keys it finds in `config.json` into that store at startup. Keys entered through this CLI setup, OpenCode provider keys, keys given to one engine (`environment` or `key`), and MCP header values stay plaintext in `config.json`, on desktop too. `mcp-oauth.json` is also plaintext.
+The packaged desktop app keeps provider and service keys out of `config.json`. Instead the operating system seals them into `credentials.bin`: `Keychain` on macOS, `DPAPI` on Windows, and the system secret store on Linux (a Linux desktop with no such store gets only Electron's fixed-key obfuscation). Keys already found in `config.json` move into it at startup. Plaintext also remains in `config.json` on the desktop: MCP header values, per-engine keys (`environment` or `key`), `OpenCode` provider keys and any key typed into this CLI setup. `mcp-oauth.json` is plaintext too.
 
-Ctrl-C during AI setup leaves unsaved OMB changes unapplied. Installations and provider sign-ins already completed remain available. Ctrl-C during the later phone step keeps the AI setup you already saved, exits without starting a server, and does not undo an account sign-in already completed. Run `zigbot setup` to continue; no destructive reset is needed.
+Ctrl-C during AI setup leaves unsaved Zyn AI changes unapplied. Installations and provider sign-ins already completed remain available. Ctrl-C during the later phone step keeps the AI setup you already saved, exits without starting a server, and does not undo an account sign-in already completed. Run `zynai setup` to continue; no destructive reset is needed.
 
-For remote access and background deployment options, see [self-hosting](self-hosting.md) and [the VPS guide](deploy-vps.md).
+See [self-hosting](self-hosting.md) for remote access, and [the VPS guide](deploy-vps.md) for ways to run it in the background.
