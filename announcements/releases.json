@@ -1,8 +1,20 @@
 {
   "$schema": "./releases.schema.json",
   "version": 1,
-  "updatedAt": "2027-01-01T00:00:00Z",
+  "updatedAt": "2027-01-01T10:00:00Z",
   "releases": [
+    {
+      "version": "1.0.1",
+      "date": "2027-01-01T10:00:00Z",
+      "sections": [
+        {
+          "title": "Fixes",
+          "items": [
+            "**Zyn AI opens again on a Mac.** 1.0.0 could stay on “Opening your installation…” for good."
+          ]
+        }
+      ]
+    },
     {
       "version": "1.0.0",
       "date": "2027-01-01T00:00:00Z",
@@ -1138,87 +1150,6 @@
             "**Settings:** \"Pair a computer\" under Your other computers.",
             "**Long chats:** an earlier summary is kept word for word when the chat is shortened again.",
             "**Faster:** room views and periodic background scans do less work."
-          ]
-        }
-      ]
-    },
-    {
-      "version": "0.1.160",
-      "date": "2026-11-15T11:17:28Z",
-      "sections": [
-        {
-          "title": "Phones",
-          "items": [
-            "**Pairing no longer gets stuck on \"Secure access needs attention\".** If your computer had saved a secure address that is no longer in use, pairing waited 30 seconds and gave up. It now pairs through the encrypted relay straight away and repairs the address in the background.",
-            "**A computer that lost its sign-in details for remote access gets them back automatically.**",
-            "**A step-by-step connection check.** When pairing fails, and in Settings → Phone & devices, you see which step is the problem (this computer, your Zyn AI account, the relay, your phone's way in) and what to do. **Copy diagnostics** gives you a summary to send us, with nothing private in it.",
-            "**Steadier connection to the relay:** it reconnects when your network changes and after sleep, and notices a connection that has gone quiet."
-          ]
-        },
-        {
-          "title": "Pause a bot",
-          "items": [
-            "**Pause a bot or a whole department** until you resume it. A paused bot's running work stops, its room is told, and its automations skip quietly."
-          ]
-        },
-        {
-          "title": "Make the app yours",
-          "items": [
-            "**Bots can restyle the whole app with your own themes:** colours, backgrounds, fonts and motion.",
-            "**Bots can set a bot's picture, or your photo, from a picture file.**"
-          ]
-        },
-        {
-          "title": "Files",
-          "items": [
-            "**Paste a copied archive straight into the chat** from Finder or Explorer.",
-            "**Bots can send archives** (.zip,.tar.gz,.7z and more) to the chat as downloads.",
-            "**Any file type can be attached** as a plain download."
-          ]
-        },
-        {
-          "title": "Bots and engines",
-          "items": [
-            "**Devin and Mistral Vibe are built-in engines.**",
-            "**Turn off a bot's Meetings, Data, Pages, Images or Email tools** to make its requests smaller.",
-            "**Ask a bot to undo a look change,** or to go back to an earlier theme.",
-            "**Gemini on OpenRouter** can be chosen as the decision model.",
-            "**A bot can name the thread it's working in.**",
-            "**A Chief can set an idle teammate's browser profile.**",
-            "**The built-in browser stays beside the cloud computer,** so one task can use both.",
-            "**A bot-to-bot message that hits a limit before it starts is sent once to the backup AI.**",
-            "**Mistral's ACP agent:** its reasoning levels are recognised.",
-            "**Claude turns start lighter:** most bot tools are loaded only when a turn needs them, so each turn uses fewer tokens.",
-            "**Handing a chat to another AI is smoother:** the engine stays warm across handoffs, and a chat that reaches its length cap carries its context over.",
-            "**Antigravity** picks up your skills."
-          ]
-        },
-        {
-          "title": "Automations",
-          "items": [
-            "**A chat goes under To review only when a run needs you.**",
-            "**A long reply's closing question is kept** in the run's output, so the run still asks for review.",
-            "**\"Run when my limit resets\" no longer skips a run** when usage is checked just after the reset.",
-            "**A quiet computer checks usage limits far less often,** which saves battery and CPU."
-          ]
-        },
-        {
-          "title": "Fixes",
-          "items": [
-            "**Desktop:** the app starts even when the Documents folder can't be found.",
-            "**Voice:** dictation works with a microphone on a multichannel audio interface.",
-            "**Rooms:** long sender names stay aligned, and other people's lines are named on shared self-hosted servers.",
-            "**Sign-in filling:** finds sign-in fields inside embedded page components.",
-            "**MCP:** an output limit set by a bot or in the turn's own folder is kept.",
-            "**A 👍 reaction means \"go ahead\" only after a question or an offer.**",
-            "**My Cloud:** no Codex update card where there is nothing to update.",
-            "**Chat:** a link to a delivered file opens the right copy.",
-            "**Self-hosted servers:** a TLS terminator can run on another host.",
-            "**Connecting to a server by typing its address** works as typed.",
-            "**Engines:** a brief provider error at start-up no longer fails the turn; OpenAI-compatible models that send empty tool arguments are handled; Cursor no longer repeats a model in its list; the engine model list refreshes when it goes stale.",
-            "**Shared computer:** a live session shows correctly for everyone using it.",
-            "**Previews:** emphasis marks inside a word are left alone.",
-            "**Simplified Chinese and Portuguese** are filled in further."
           ]
         }
       ]
